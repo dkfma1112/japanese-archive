@@ -63,6 +63,10 @@
   .field input{width:90px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;text-align:right}
   .stat{display:flex;justify-content:space-around;margin:14px 0}
   .stat b{display:block;font-size:1.6rem}
+  .kj{cursor:pointer}
+  #kjpop{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);z-index:50;background:var(--ink);color:#fff;border-radius:14px;padding:10px 16px;max-width:90vw;min-width:150px;font-size:.95rem;line-height:1.6;box-shadow:0 4px 18px rgba(0,0,0,.25);display:none}
+  #kjpop .kjc{font-size:1.2rem;margin-right:6px}
+  #kjpop .kjs{opacity:.7;font-size:.8rem}
   .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:.9rem;opacity:0;pointer-events:none;transition:opacity .2s}
   .toast{max-width:90vw;text-align:center;word-break:break-word}
   .toast.show{opacity:.95}
@@ -193,6 +197,31 @@ function loadPending(){try{S.pending=JSON.parse(localStorage.getItem(PKEY)||'[]'
 function savePending(){try{localStorage.setItem(PKEY,JSON.stringify(S.pending))}catch(e){}}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]}).replace(/([\u4e00-\u9fff\u3005\u3006\u30f6]+)\[([^\]]+)\]/g,'<ruby>$1<rt>$2</rt></ruby>')}
 var KJ=/[\u4e00-\u9fff\u3005\u3006\u30f6]+\[([^\]]+)\]/g;
+var KJMAP={};try{KJMAP=JSON.parse(localStorage.getItem('ja_kanji')||'{}')}catch(e){}
+function kjSave(){try{localStorage.setItem('ja_kanji',JSON.stringify(KJMAP))}catch(e){}}
+function kjWrap(t){return t.replace(/[\u4e00-\u9fff]/g,function(c){return '<span class="kj" data-k="'+c+'">'+c+'</span>'})}
+function escK(s){return esc(s).split(/(<ruby>[\s\S]*?<\/ruby>)/).map(function(seg,i){return i%2?seg.replace(/^<ruby>([\s\S]*?)<rt>/,function(m,b){return '<ruby>'+kjWrap(b)+'<rt>'}):kjWrap(seg)}).join('')}
+var kjTok=0;
+function kjPop(){var p=document.getElementById('kjpop');if(!p){p=document.createElement('div');p.id='kjpop';document.body.appendChild(p)}return p}
+function kjRender(chars,msg){var p=kjPop();p.innerHTML=chars.map(function(c){return '<div><b class="kjc">'+c+'</b>'+(KJMAP[c]?esc(KJMAP[c]):'<span class="kjs">…</span>')+'</div>'}).join('')+(msg?'<div class="kjs">'+esc(msg)+'</div>':'');p.style.display='block'}
+function kjShow(el){
+  var box=el.closest('.expr,.en')||el.parentNode,chars=[el.dataset.k];
+  [].forEach.call(box.querySelectorAll('.kj'),function(k){if(chars.indexOf(k.dataset.k)<0)chars.push(k.dataset.k)});
+  chars=chars.slice(0,10);
+  var need=chars.filter(function(c){return !KJMAP[c]}),tok=++kjTok;
+  kjRender(chars,'');
+  if(!need.length)return;
+  api('kanjiInfo',need.join('')).then(function(r){
+    if(tok!==kjTok)return;
+    if(r&&r.items){for(var k in r.items)KJMAP[k]=r.items[k];kjSave()}
+    kjRender(chars,r&&r.ok?'':'가져오지 못했어요'+(r&&r.error?': '+r.error:''));
+  }).catch(function(){if(tok===kjTok)kjRender(chars,'연결을 확인해 주세요')});
+}
+document.addEventListener('click',function(e){
+  var k=e.target.closest&&e.target.closest('.kj');
+  if(k){e.stopPropagation();e.preventDefault();kjShow(k);return}
+  var p=document.getElementById('kjpop');if(p&&p.style.display!=='none'&&!p.contains(e.target)){p.style.display='none';kjTok++}
+},true);
 function jaBase(t){return String(t||'').replace(/\[[^\]]*\]/g,'')}
 function jaRead(t){return String(t||'').replace(KJ,'$1')}
 function hasKanji(t){return /[\u4e00-\u9fff]/.test(String(t||''))}
@@ -493,7 +522,7 @@ function hidBox(c){
 }
 function moreList(c){
   if(S.moreEx!==c.id)return '';
-  var h=(c.others||[]).map(function(o){return '<div class="ex" style="margin-top:8px"><div class="en">'+esc(o.en)+delBtn(o)+'</div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}).join('');
+  var h=(c.others||[]).map(function(o){return '<div class="ex" style="margin-top:8px"><div class="en">'+escK(o.en)+delBtn(o)+'</div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}).join('');
   if((c.hidden||[]).length)h+='<div class="sub" style="margin-top:12px">삭제한 예문</div>'+c.hidden.map(function(o){return '<div class="ex" style="margin-top:6px;opacity:.65"><div class="en">'+esc(o.en)+' <button class="small" data-exres="'+esc(o.id)+'">복구</button></div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}).join('');
   return h;
 }
@@ -637,10 +666,10 @@ function dropHeld(){var n=S.queue.length;S.queue=S.queue.filter(function(c){retu
 function itemInner(c,i){
   var ex=c.example,ctx=c.occurrences.filter(function(o){return o.context&&o.context!==c.text})[0];
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+srcLbl(c)+dots(c)+'</div>'
-    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+esc(c.text)+'</span> <button class="small ghost" data-say="'+i+'" aria-label="발음 듣기">🔊</button></div>'
+    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span> <button class="small ghost" data-say="'+i+'" aria-label="발음 듣기">🔊</button></div>'
     +'<div style="margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
     +(c.usage?'<div class="sub">'+esc(c.usage)+'</div>':'')
-    +(ex&&ex.en?'<div class="ex" style="margin-top:8px"'+exOpen(c)+'><div class="en">'+esc(ex.en)+mainDel(c)+(ex.ko?'':chev(c))+'</div>'+(ex.ko?'<div class="ko">'+esc(ex.ko)+chev(c)+'</div>':'')+'</div>'+moreList(c):hidBox(c))
+    +(ex&&ex.en?'<div class="ex" style="margin-top:8px"'+exOpen(c)+'><div class="en">'+escK(ex.en)+mainDel(c)+(ex.ko?'':chev(c))+'</div>'+(ex.ko?'<div class="ko">'+esc(ex.ko)+chev(c)+'</div>':'')+'</div>'+moreList(c):hidBox(c))
     +(ctx?'<div class="ctx"><div class="src">원본 대사'+(ctx.source?' · '+esc(ctx.source):'')+'</div>'+esc(ctx.context)+'</div>':'')
     +memoHtml(c)+actsRow(c)+memoEditHtml(c)+exHtml(c)
     +gptBox(c,'<button class="small ghost" data-hold="'+i+'" style="margin-left:auto">'+(c.held?'보류 해제':'보류')+'</button>');
@@ -752,7 +781,7 @@ function renderCard(){
   var html='<div class="card"><div class="tags">'+(c.isNew&&!S.seen[c.id]?'<span class="tag">새 표현</span>':'')+(c.retried?'<span class="tag">다시 보기</span>':'')+srcLbl(c)+dots(c)+'</div>';
   var dr=c.dir||1;
   if(!S.revealed&&dr!==1){
-    html+='<div class="expr">'+esc(dr===2?jaRead(c.text):jaBase(c.text))+'</div><div class="sub">'+(dr===2?'히라가나 → 한자와 뜻':'한자 → 읽기와 뜻')+'</div>';
+    html+='<div class="expr">'+escK(dr===2?jaRead(c.text):jaBase(c.text))+'</div><div class="sub">'+(dr===2?'히라가나 → 한자와 뜻':'한자 → 읽기와 뜻')+'</div>';
     if(S.hintUsed)html+='<div class="hint">'+esc(c.meaning||'')+'</div>';
   }else{
     html+='<div class="meaning">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>';
@@ -761,9 +790,9 @@ function renderCard(){
   }
   if(S.revealed){
     html+='<hr style="border:none;border-top:1px solid var(--line);margin:16px 0">';
-    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+esc(c.text)+'</span> <button class="small ghost" id="spk" title="발음 듣기 (P)">🔊</button></div>';
+    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+escK(c.text)+'</span> <button class="small ghost" id="spk" title="발음 듣기 (P)">🔊</button></div>';
     if(hasKanji(c.text))html+='<div class="sub">'+esc(jaRead(c.text))+'</div>';
-    if(ex&&ex.en)html+='<div class="ex"'+exOpen(c)+'><div class="en">'+esc(ex.en)+' <button class="small ghost" id="spk2">🔊</button>'+mainDel(c)+(ex.ko?'':chev(c))+'</div></div>'+moreList(c);
+    if(ex&&ex.en)html+='<div class="ex"'+exOpen(c)+'><div class="en">'+escK(ex.en)+' <button class="small ghost" id="spk2">🔊</button>'+mainDel(c)+(ex.ko?'':chev(c))+'</div></div>'+moreList(c);
     if(!ex||!ex.en)html+=hidBox(c);
     c.occurrences.filter(function(o){return o.context}).forEach(function(o){
       html+='<div class="ctx"><div class="src">원본 대사'+(o.source?' · '+esc(o.source):'')+'</div>'+esc(o.context)+'</div>';
