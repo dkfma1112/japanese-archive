@@ -519,7 +519,8 @@ function parseExamples(text){
   if(pe!==null)bad++;if(pk!==null)bad++;
   return {pairs:pairs,bad:bad};
 }
-function srcLbl(c){var o=(c.occurrences||[]).filter(function(o){return o.source})[0];return o?'<span class="srcl">'+esc(o.source)+'</span>':''}
+function rankOf(c){var m=/^rank\s*(\d+)$/i.exec(String(c.usage||'').trim());return m?m[1]:''}
+function srcLbl(c){var o=(c.occurrences||[]).filter(function(o){return o.source})[0],r=rankOf(c);if(!o&&!r)return '';return '<span class="srcl">'+(o?esc(o.source):'')+(r?(o?' · ':'')+'#'+r:'')+'</span>'}
 function exHtml(c){
   if(S.addEx!==c.id)return '';
   return '<div class="memo exbox"><textarea data-eta rows="6" placeholder="GPT가 준 예문을 그대로 붙여넣으세요.&#10;영어 한 줄, 바로 다음 줄에 한국어 번역"></textarea><div class="expv" data-epv></div><div class="sub" style="margin-top:6px">입력 후 바깥을 누르면 저장돼요 (비우고 누르면 취소)</div></div>';
@@ -681,7 +682,7 @@ function itemInner(c,i){
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+srcLbl(c)+dots(c)+'</div>'
     +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span> <button class="small ghost" data-say="'+i+'" aria-label="발음 듣기">🔊</button></div>'
     +'<div style="margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
-    +(c.usage?'<div class="sub">'+esc(c.usage)+'</div>':'')
+    +(c.usage&&!rankOf(c)?'<div class="sub">'+esc(c.usage)+'</div>':'')
     +(ex&&ex.en?'<div class="ex" style="margin-top:8px"'+exOpen(c)+'><div class="en">'+escK(ex.en)+mainDel(c)+(ex.ko?'':chev(c))+'</div>'+(ex.ko?'<div class="ko">'+esc(ex.ko)+chev(c)+'</div>':'')+'</div>'+moreList(c):hidBox(c))
     +(ctx?'<div class="ctx"><div class="src">원본 대사'+(ctx.source?' · '+esc(ctx.source):'')+'</div>'+esc(ctx.context)+'</div>':'')
     +memoHtml(c)+actsRow(c)+memoEditHtml(c)+exHtml(c)
