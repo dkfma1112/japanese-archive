@@ -65,6 +65,8 @@
   .stat b{display:block;font-size:1.6rem}
   .kj{cursor:pointer}
   #kjpop{position:absolute;left:0;top:0;z-index:50;width:max-content;background:var(--ink);color:#fff;border-radius:14px;padding:10px 16px;max-width:90vw;min-width:150px;font-size:.95rem;line-height:1.6;box-shadow:0 4px 18px rgba(0,0,0,.25);display:none}
+  #kjpop .kjrow{display:flex;flex-wrap:wrap;gap:6px 20px}
+  #kjpop .kjrow>div{white-space:nowrap}
   #kjpop .kjc{font-size:1.2rem;margin-right:6px}
   #kjpop .kjs{opacity:.7;font-size:.8rem}
   .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:.9rem;opacity:0;pointer-events:none;transition:opacity .2s}
@@ -204,7 +206,7 @@ function escK(s){return esc(s).split(/(<ruby>[\s\S]*?<\/ruby>)/).map(function(se
 var kjTok=0,kjAnchor=null;
 function kjPlace(){var p=document.getElementById('kjpop');if(!p||!kjAnchor)return;var r=kjAnchor.getBoundingClientRect(),sx=window.scrollX,sy=window.scrollY,w=p.offsetWidth,h=p.offsetHeight,vw=document.documentElement.clientWidth;var l=r.left+r.width/2-w/2;l=Math.max(8,Math.min(l,vw-w-8));var t=r.top-h-8;if(t<4)t=r.bottom+8;p.style.left=(l+sx)+'px';p.style.top=(t+sy)+'px'}
 function kjPop(){var p=document.getElementById('kjpop');if(!p){p=document.createElement('div');p.id='kjpop';document.body.appendChild(p)}return p}
-function kjRender(chars,msg){var p=kjPop();p.innerHTML=chars.map(function(c){return '<div><b class="kjc">'+c+'</b>'+(KJMAP[c]?esc(KJMAP[c]):'<span class="kjs">…</span>')+'</div>'}).join('')+(msg?'<div class="kjs">'+esc(msg)+'</div>':'');p.style.display='block';kjPlace()}
+function kjRender(chars,msg){var p=kjPop();p.innerHTML='<div class="kjrow">'+chars.map(function(c){return '<div><b class="kjc">'+c+'</b>'+(KJMAP[c]?esc(KJMAP[c]):'<span class="kjs">…</span>')+'</div>'}).join('')+'</div>'+(msg?'<div class="kjs">'+esc(msg)+'</div>':'');p.style.display='block';kjPlace()}
 function kjShow(el){
   kjAnchor=el;var box=el.closest('.expr,.en')||el.parentNode,chars=[el.dataset.k];
   [].forEach.call(box.querySelectorAll('.kj'),function(k){if(chars.indexOf(k.dataset.k)<0)chars.push(k.dataset.k)});
