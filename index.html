@@ -396,8 +396,7 @@ function gptBox(c,extra){
   return '<div class="row gpt" style="margin-top:8px">'+gptBtn(c)+''+(extra||'')+'</div>'+ansHtml(c);
 }
 function actsRow(c){
-  return '<div class="row gpt acts" style="margin-top:8px"><button class="small'+(c.example?' ghost':'')+'" data-exadd title="예문 직접 추가">＋ 예문'+(c.example?'':' (없음)')+'</button>'
-    +'<button class="small ghost ic" data-exgen title="예문 자동 생성" aria-label="예문 자동 생성">✨</button>'
+  return '<div class="row gpt acts" style="margin-top:8px"><button class="small ghost ic" data-exgen title="예문 자동 생성" aria-label="예문 자동 생성">✨</button>'
     +'<button class="small ghost ic" data-expaste title="클립보드에서 예문 붙여넣기" aria-label="예문 붙여넣기">📋</button>'
     +'<button class="small ghost" data-medit title="메모" aria-label="메모">메모</button></div>';
 }
