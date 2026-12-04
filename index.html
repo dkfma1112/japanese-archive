@@ -64,7 +64,7 @@
   .stat{display:flex;justify-content:space-around;margin:14px 0}
   .stat b{display:block;font-size:1.6rem}
   .kj{cursor:pointer}
-  #kjpop{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);z-index:50;background:var(--ink);color:#fff;border-radius:14px;padding:10px 16px;max-width:90vw;min-width:150px;font-size:.95rem;line-height:1.6;box-shadow:0 4px 18px rgba(0,0,0,.25);display:none}
+  #kjpop{position:absolute;left:0;top:0;z-index:50;width:max-content;background:var(--ink);color:#fff;border-radius:14px;padding:10px 16px;max-width:90vw;min-width:150px;font-size:.95rem;line-height:1.6;box-shadow:0 4px 18px rgba(0,0,0,.25);display:none}
   #kjpop .kjc{font-size:1.2rem;margin-right:6px}
   #kjpop .kjs{opacity:.7;font-size:.8rem}
   .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:.9rem;opacity:0;pointer-events:none;transition:opacity .2s}
@@ -201,11 +201,12 @@ var KJMAP={};try{KJMAP=JSON.parse(localStorage.getItem('ja_kanji')||'{}')}catch(
 function kjSave(){try{localStorage.setItem('ja_kanji',JSON.stringify(KJMAP))}catch(e){}}
 function kjWrap(t){return t.replace(/[\u4e00-\u9fff]/g,function(c){return '<span class="kj" data-k="'+c+'">'+c+'</span>'})}
 function escK(s){return esc(s).split(/(<ruby>[\s\S]*?<\/ruby>)/).map(function(seg,i){return i%2?seg.replace(/^<ruby>([\s\S]*?)<rt>/,function(m,b){return '<ruby>'+kjWrap(b)+'<rt>'}):kjWrap(seg)}).join('')}
-var kjTok=0;
+var kjTok=0,kjAnchor=null;
+function kjPlace(){var p=document.getElementById('kjpop');if(!p||!kjAnchor)return;var r=kjAnchor.getBoundingClientRect(),sx=window.scrollX,sy=window.scrollY,w=p.offsetWidth,h=p.offsetHeight,vw=document.documentElement.clientWidth;var l=r.left+r.width/2-w/2;l=Math.max(8,Math.min(l,vw-w-8));var t=r.top-h-8;if(t<4)t=r.bottom+8;p.style.left=(l+sx)+'px';p.style.top=(t+sy)+'px'}
 function kjPop(){var p=document.getElementById('kjpop');if(!p){p=document.createElement('div');p.id='kjpop';document.body.appendChild(p)}return p}
-function kjRender(chars,msg){var p=kjPop();p.innerHTML=chars.map(function(c){return '<div><b class="kjc">'+c+'</b>'+(KJMAP[c]?esc(KJMAP[c]):'<span class="kjs">…</span>')+'</div>'}).join('')+(msg?'<div class="kjs">'+esc(msg)+'</div>':'');p.style.display='block'}
+function kjRender(chars,msg){var p=kjPop();p.innerHTML=chars.map(function(c){return '<div><b class="kjc">'+c+'</b>'+(KJMAP[c]?esc(KJMAP[c]):'<span class="kjs">…</span>')+'</div>'}).join('')+(msg?'<div class="kjs">'+esc(msg)+'</div>':'');p.style.display='block';kjPlace()}
 function kjShow(el){
-  var box=el.closest('.expr,.en')||el.parentNode,chars=[el.dataset.k];
+  kjAnchor=el;var box=el.closest('.expr,.en')||el.parentNode,chars=[el.dataset.k];
   [].forEach.call(box.querySelectorAll('.kj'),function(k){if(chars.indexOf(k.dataset.k)<0)chars.push(k.dataset.k)});
   chars=chars.slice(0,10);
   var need=chars.filter(function(c){return !KJMAP[c]}),tok=++kjTok;
