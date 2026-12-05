@@ -129,6 +129,8 @@
   body.addopen .addcard{display:block}
   body.addopen:has(#main .addcard) #qaCard{margin-bottom:0!important;border-bottom-left-radius:0;border-bottom-right-radius:0;border-bottom-color:rgba(0,0,0,.08)}
   body.addopen #main .addcard{margin-top:0!important;border-top:0;border-top-left-radius:0;border-top-right-radius:0}
+  #btnHide svg{width:18px;height:18px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  #btnHide.on{background:var(--d1);border-color:var(--brand);color:var(--brand)}
   #btnAdd.on{background:var(--d1);border-color:var(--brand);color:var(--brand);font-weight:700}
   button.delx{min-height:0;padding:4px 6px;margin-left:0;border:0;background:none;font-size:.75rem;line-height:1;vertical-align:baseline;opacity:.55}
   .small.gdone{background:#fff1a8;border-color:#e0c64a}
@@ -149,6 +151,7 @@
     <button id="btnFuri" class="small" title="후리가나 켜기/끄기">あ 후리가나</button>
     <button id="btnList" class="small hidden" title="오늘 목록">☰ 목록</button>
     <button id="btnUndo" class="small hidden" title="되돌리기 (Z)">↶ 되돌리기</button>
+    <button id="btnHide" class="small hidden" title="일본어 가리기" aria-label="일본어 가리기"></button>
     <button id="btnAdd" class="small" title="단어 추가" aria-label="단어 추가">＋</button>
   </header>
   <div class="bar"><i id="bar"></i></div>
@@ -208,7 +211,7 @@ function showSetup(){
 
 /* ===== state ===== */
 var LABELS=['보통','어려움','많이 어려움','매우 어려움'];
-var S={session:null,queue:[],total:0,done:0,seen:{},cur:null,revealed:false,hintUsed:false,shownAt:0,
+var S={hide:0,peek:{},session:null,queue:[],total:0,done:0,seen:{},cur:null,revealed:false,hintUsed:false,shownAt:0,
   last:null,pending:[],flushing:false,rv:{},ev:{},dl:{},dq:{},view:'start',editNote:null,addEx:null,moreEx:null,ask:null,mode:'smart',listItems:[],counts:{wrong:0,unsure:0,correct:0},settings:{}};
 var PKEY='ja_pending_v1';
 
@@ -318,7 +321,7 @@ function bindSeg(id,cb){if($(id).tagName==='SELECT'){$(id).onchange=function(){i
 function setCount(n){$('rcnt').value=n;$('rcv').textContent=n+'개';[].forEach.call(document.querySelectorAll('[data-cp]'),function(b){b.classList.toggle('on',Number(b.dataset.cp)===Number(n))})}
 
 function showStart(){if(typeof warmUp==="function"&&S.settings)warmUp();
-  S.cur=null;S.view='start';$('bar').style.width='0';$('btnUndo').classList.add('hidden');$('btnList').classList.add('hidden');
+  S.cur=null;S.view='start';$('bar').style.width='0';$('btnUndo').classList.add('hidden');$('btnList').classList.add('hidden');$('btnHide').classList.add('hidden');
   var t=S.settings.daily_target||30,r=S.settings.new_item_ratio_percent;if(r===undefined)r=20;
   var srcs=(S.settings._sources||[]),pre=loadPresets();
   $('main').innerHTML=''
@@ -698,7 +701,19 @@ function fillMissing(btn){
 
 function dropHeld(){var n=S.queue.length;S.queue=S.queue.filter(function(c){return !c.held});S.total=Math.max(0,S.total-(n-S.queue.length))}
 
+var EYE_OPEN='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/></svg>';
+var EYE_SHUT='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 9c-2.4 2.667 -5.4 4 -9 4c-3.6 0 -6.6 -1.333 -9 -4"/><path d="M3 15l2.5 -3.8"/><path d="M21 14.976l-2.492 -3.776"/><path d="M9 17l.5 -4"/><path d="M15 17l-.5 -4"/></svg>';
+function hideIcon(){var b=$('btnHide');b.innerHTML=S.hide?EYE_SHUT:EYE_OPEN;b.classList.toggle('on',!!S.hide);b.title=S.hide?'일본어 다시 보기':'일본어 가리기'}
+function isHid(c){return S.hide>0&&!S.peek[c.id]}
+function itemHidden(c,i){
+  var ex=c.example;
+  return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+dots(c)+'</div>'
+    +'<div style="font-size:1.1rem;font-weight:600;margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
+    +(S.hide&&ex&&ex.ko?'<div class="ex" style="margin-top:8px"><div class="ko" style="margin:0">'+esc(ex.ko)+'</div></div>':'')
+    +'<div class="row" style="margin-top:10px"><button class="small" data-peek="'+i+'">일본어 보기</button><button class="small ghost" data-say="'+i+'" aria-label="발음 듣기">🔊</button></div>';
+}
 function itemInner(c,i){
+  if(isHid(c))return itemHidden(c,i);
   var ex=c.example,ctx=c.occurrences.filter(function(o){return o.context&&o.context!==c.text})[0];
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+srcLbl(c)+dots(c)+'</div>'
     +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span> <button class="small ghost" data-say="'+i+'" aria-label="발음 듣기">🔊</button></div>'
@@ -712,6 +727,7 @@ function bindItem(el,c){
   var q=S.listItems;
   var sy=el.querySelector('[data-say]'),hd=el.querySelector('[data-hold]');
   sy.onclick=function(){speak(c.text)};
+  if(isHid(c)){var pk=el.querySelector('[data-peek]');pk.onclick=function(){S.peek[c.id]=true;refreshItem(c.id)};bindDiff(el,c);return}
   hd.onclick=function(){toggleHold(c)};
   bindDiff(el,c);bindGpt(el,c);bindMemo(el,c);bindExample(el,c);bindMore(el,c);
 }
@@ -720,7 +736,7 @@ function refreshItem(id){
   S.listItems.forEach(function(c,i){if(c.id===id){var el=$('li_'+i);if(el){el.innerHTML=itemInner(c,i);el.style.opacity=c.held?.55:1;bindItem(el,c)}}});
 }
 function showList(){
-  S.view='list';S.cur=null;
+  S.view='list';S.cur=null;S.hide=0;S.peek={};
   var seen={},q=[];S.queue.forEach(function(c){if(!seen[c.id]){seen[c.id]=true;q.push(c)}});S.listItems=q;
   var title=S.mode==='recent'?'최근 등록 단어 '+q.length+'개':'오늘 볼 단어 '+q.length+'개';
   var html='<div class="card"><div class="meaning">'+title+'</div>'
@@ -730,9 +746,15 @@ function showList(){
   q.forEach(function(c,i){html+='<div id="li_'+i+'" class="card" style="margin-top:10px;padding:14px 16px'+(c.held?';opacity:.55':'')+'">'+itemInner(c,i)+'</div>'});
   html+='<div class="row"><button id="lgo2" class="primary">카드로 복습 시작</button><button id="lback" class="ghost">처음으로</button></div>';
   $('main').innerHTML=html;
-  $('btnList').classList.add('hidden');
+  $('btnList').classList.add('hidden');$('btnHide').classList.add('hidden');
   q.forEach(function(c,i){bindItem($('li_'+i),c)});
   $('lgo').onclick=$('lgo2').onclick=function(){dropHeld();next()};
+  $('btnHide').classList.remove('hidden');hideIcon();
+  $('btnHide').onclick=function(){
+    S.hide=S.hide?0:1;S.peek={};hideIcon();
+    q.forEach(function(c,i){var el=$('li_'+i);el.innerHTML=itemInner(c,i);bindItem(el,c)});
+    toast(S.hide?'일본어를 가렸어요. 줄마다 "일본어 보기"로 확인해요':'다시 전부 보여요');
+  };
   function hayOf(c){return (c.text+' '+c.meaning+' '+(c.usage||'')+' '+(c.note||'')+' '+(c.example?c.example.en+' '+c.example.ko:'')+' '+c.occurrences.map(function(o){return o.context}).join(' ')).toLowerCase()}
   $('lq').oninput=function(){
     var k=$('lq').value.trim().toLowerCase(),n=0;
@@ -800,8 +822,8 @@ function next(){
   S.cur=S.queue[0]||null;S.view='card';S.editNote=null;S.addEx=null;S.moreEx=null;S.ask=null;
   $('btnUndo').classList.toggle('hidden',!S.last);
   $('bar').style.width=(S.total?Math.min(100,S.done/S.total*100):0)+'%';
-  if(!S.cur){$('btnList').classList.add('hidden');return showEnd()}
-  $('btnList').classList.remove('hidden');
+  if(!S.cur){$('btnList').classList.add('hidden');$('btnHide').classList.add('hidden');return showEnd()}
+  $('btnList').classList.remove('hidden');$('btnHide').classList.add('hidden');
   S.revealed=false;S.preJ=null;S.hintUsed=false;S.shownAt=Date.now();
   if(!S.cur.dir)S.cur.dir=pickDir(S.cur);
   renderCard();
