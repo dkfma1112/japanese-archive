@@ -213,6 +213,8 @@ var PKEY='ja_pending_v1';
 function loadPending(){try{S.pending=JSON.parse(localStorage.getItem(PKEY)||'[]')}catch(e){S.pending=[]}}
 function savePending(){try{localStorage.setItem(PKEY,JSON.stringify(S.pending))}catch(e){}}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]}).replace(/([\u4e00-\u9fff\u3005\u3006\u30f6]+)\[([^\]]+)\]/g,'<ruby>$1<rt>$2</rt></ruby>')}
+function unruby(s){return String(s==null?'':s).replace(/<ruby>([\s\S]*?)<rt>([\s\S]*?)<\/rt><\/ruby>/g,'$1[$2]')}
+function escT(s){return unruby(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 var KJ=/[\u4e00-\u9fff\u3005\u3006\u30f6]+\[([^\]]+)\]/g;
 var KJMAP={};try{KJMAP=JSON.parse(localStorage.getItem('ja_kanji')||'{}')}catch(e){}
 function kjSave(){try{localStorage.setItem('ja_kanji',JSON.stringify(KJMAP))}catch(e){}}
@@ -456,11 +458,11 @@ function bindGpt(root,c){
 
 function memoHtml(c){
   if(S.editNote===c.id||!c.note)return '';
-  return '<div class="memo"><div class="mtxt'+(S.memoOpen===c.id?'':' clamp')+'" data-mtxt>'+esc(c.note)+'<span class="mchev hidden" data-more aria-hidden="true">⌄</span></div></div>';
+  return '<div class="memo"><div class="mtxt'+(S.memoOpen===c.id?'':' clamp')+'" data-mtxt>'+esc(unruby(c.note))+'<span class="mchev hidden" data-more aria-hidden="true">⌄</span></div></div>';
 }
 function memoEditHtml(c){
   if(S.editNote!==c.id)return '';
-  return '<div class="memo memobox"><textarea data-mta maxlength="4000" rows="8" placeholder="메모 (바깥을 누르면 저장돼요)">'+esc(c.note)+'</textarea></div>';
+  return '<div class="memo memobox"><textarea data-mta maxlength="4000" rows="8" placeholder="메모 (바깥을 누르면 저장돼요)">'+escT(c.note)+'</textarea></div>';
 }
 function rerender(id){if(S.view==='list')refreshItem(id);else if(S.view==='card'&&S.cur&&S.cur.id===id)renderCard()}
 function memoFocus(t){
