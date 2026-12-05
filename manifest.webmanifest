@@ -1,6 +1,6 @@
 {
-  "name": "日本語 Archive",
-  "short_name": "日本語",
+  "name": "Japanese Archive",
+  "short_name": "Japanese Archive",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
