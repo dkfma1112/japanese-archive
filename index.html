@@ -325,7 +325,7 @@ function showStart(){try{dropHeld()}catch(e){}if(typeof warmUp==="function"&&S.s
   var t=S.settings.daily_target||30,r=S.settings.new_item_ratio_percent;if(r===undefined)r=20;
   var srcs=(S.settings._sources||[]),pre=loadPresets();
   $('main').innerHTML=''
-    +'<div class="card addcard" id="fqCard" style="margin-top:14px"><div style="font-weight:600">📚 다음 단어 가져오기</div><p class="sub" style="margin:4px 0">회화 빈도 순서로 이어서 가져와요. 지금 <b id="fqPos">'+(S.settings.freq_pointer||1500)+'</b>번째부터예요.</p><div class="row"><button id="fqGo" class="primary" style="flex:1">다음 30개 가져오기</button></div><div class="row" style="align-items:center;gap:8px"><span class="sub" style="margin:0">시작 순위 바꾸기</span><input id="fqJump" type="number" inputmode="numeric" min="1" style="width:90px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px"><button id="fqSet" class="small">이동</button></div><div id="fqOut"></div></div>'
+    +'<div class="card addcard" id="fqCard" style="margin-top:14px"><div style="font-weight:600">📚 다음 단어 가져오기</div><p class="sub" style="margin:4px 0">회화 빈도 순서로 이어서 가져와요. 지금 <b id="fqPos">'+(S.settings.freq_pointer||1500)+'</b>번째부터예요.</p><div id="fqCov" class="sub" style="margin:6px 0"></div><div class="row"><button id="fqGo" class="primary" style="flex:1">다음 30개 가져오기</button></div><div class="row" style="align-items:center;gap:8px"><span class="sub" style="margin:0">시작 순위 바꾸기</span><input id="fqJump" type="number" inputmode="numeric" min="1" style="width:90px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px"><button id="fqSet" class="small">이동</button></div><div id="fqOut"></div></div>'
     +'<div class="card" style="margin-top:14px">'
     +'<div class="meaning">오늘의 복습</div>'
     +'<p class="sub">밀린 복습이 많아도 오늘 목표만큼만 골라서 보여줘요.</p>'
@@ -362,6 +362,8 @@ function showStart(){try{dropHeld()}catch(e){}if(typeof warmUp==="function"&&S.s
     function msg(t){FQ.m=t;FQ.done='';var o=O();if(o)o.innerHTML='<p class="sub">'+esc(t)+'</p>'}
     function callRetry(n,args,tries){return api.apply(null,[n].concat(args)).then(function(r){if((!r||!r.ok)&&tries>1&&r&&r.error&&/응답|붐벼|HTTP 5/.test(r.error))return callRetry(n,args,tries-1);return r}).catch(function(e){if(tries<=1)throw e;return new Promise(function(ok){function f(){setTimeout(function(){ok(callRetry(n,args,tries-1))},1500)}if(document.hidden){document.addEventListener('visibilitychange',function h(){if(!document.hidden){document.removeEventListener('visibilitychange',h);f()}})}else f()})})}
     function setPos(n){S.settings.freq_pointer=n;if($('fqPos'))$('fqPos').textContent=n}
+    function cov(){api('freqCoverage').then(function(r){var c=$('fqCov');if(!c||!r||!r.ok)return;function f(a){return a.map(function(x){return x[0]===x[1]?x[0]:x[0]+'~'+x[1]}).join(' · ')}var g=r.gaps||[];c.innerHTML='처리한 구간: <b>'+esc(r.done.length?f(r.done):'아직 없어요')+'</b>'+(r.nDone>r.done.length?' <span>(앞쪽 생략)</span>':'')+'<br>빈 구간: <b>'+esc(g.length?f(g):'없어요')+'</b>'+(r.nGaps>g.length?' …':'')+(g.length?' <button id="fqGap" class="small">첫 빈 구간('+g[0][0]+')으로 이동</button>':'')+'<br><span style="opacity:.7">저장하거나 넘긴 구간만 기록해요 (이전 기록은 저장된 단어로 추정)</span>';var b=$('fqGap');if(b)b.onclick=function(){api('freqSkip',g[0][0]).then(function(x){if(x&&x.ok){setPos(x.next);toast(x.next+'번째부터 가져와요');cov()}})}}).catch(function(){})}
+    
     function draw(){var out=O();if(!out)return;var h='<div style="margin-top:10px"><p class="sub" style="margin:4px 0">후보 '+FQ.items.length+'개 · 이미 아는 건 체크를 풀어 주세요</p>'+(FQ.items.some(function(x){return x.warn})?'<p class=\"sub\" style=\"margin:4px 0;color:#c0392b\">⚠ 표시는 읽기가 사전과 달라 체크를 풀어 뒀어요. 확인 후 필요하면 체크하세요.</p>':'')
         +'<div class="row"><button id="fqAll" class="small ghost">전체 선택</button><button id="fqNone" class="small ghost">전체 해제</button></div>';
       FQ.items.forEach(function(x,i){h+='<label style="display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)"><input type="checkbox" data-i="'+i+'" '+(x.on?'checked':'')+' style="margin-top:6px"><span><b style="font-size:1.15rem">'+esc(x.expression)+'</b> <span class="sub">'+esc(x.meaning_ko)+'</span>'+(x.warn?' <span style="color:#c0392b">⚠ 사전: '+esc(x.ref)+'</span>':'')+(x.fixed?' <span class="sub">(읽기 자동 수정)</span>':'')+(x.example_en?'<br><span class="sub">'+esc(x.example_en)+'</span>':'')+'</span></label>'});
@@ -373,17 +375,18 @@ function showStart(){try{dropHeld()}catch(e){}if(typeof warmUp==="function"&&S.s
       $('fqSave').onclick=function(){var sel=FQ.items.filter(function(x){return x.on});$('fqSave').disabled=true;$('fqSave').textContent='저장하는 중…';
         api('freqSave',sel.map(function(x){return{rank:x.rank,expression:x.expression,meaning_ko:x.meaning_ko,example_en:x.example_en,example_ko:x.example_ko}}),FQ.nextRank).then(function(r){
           if(!r||!r.ok){msg((r&&r.error)||'저장하지 못했어요');return}
-          if(r.next)setPos(r.next);
+          if(r.next)setPos(r.next);cov();
           var dh='<p style="margin-top:10px"><b>'+r.added+'개 저장했어요</b>'+(r.skipped?' <span class="sub">(이미 있는 '+r.skipped+'개 제외)</span>':'')+'</p><p class="sub">출처: 회화 빈도 (드라마)</p>';FQ.done=dh;FQ.m='';var o2=O();if(o2)o2.innerHTML=dh;FQ.items=[];
         }).catch(function(e){msg(e&&e.message||e)})}}
     go.onclick=function(){if(FQ.busy)return;FQ.busy=true;G(true);FQ.items=[];msg('단어 고르는 중… (30초쯤 걸려요)');
       callRetry('freqNext',[30],3).then(function(r){FQ.busy=false;G(false);
         if(!r||!r.ok){msg((r&&r.error==='nokey'?'Gemini 키가 설정되지 않았어요':(r&&r.error))||'실패했어요');return}
         FQ.nextRank=r.next;
-        if(!r.items.length){msg(r.end?'더 가져올 단어가 없어요':'이번 구간에는 새로 배울 단어가 없어요');if(r.next)api('freqSkip',r.next).then(function(){setPos(r.next)});return}
+        if(!r.items.length){msg(r.end?'더 가져올 단어가 없어요':'이번 구간에는 새로 배울 단어가 없어요');if(r.next)api('freqSkip',r.next,1).then(function(){setPos(r.next);cov()});return}
         r.items.forEach(function(d){d.on=!d.warn;FQ.items.push(d)});draw();if(!O())toast('📚 단어 '+FQ.items.length+'개 준비됐어요. 홈에서 확인하세요');
       }).catch(function(e){FQ.busy=false;G(false);msg(e&&e.message||e)})};
-    $('fqSet').onclick=function(){var v=Number($('fqJump').value);if(!v||v<1)return;api('freqSkip',v).then(function(r){if(r&&r.ok){setPos(r.next);toast(r.next+'번째부터 가져와요');$('fqJump').value=''}})};
+    $('fqSet').onclick=function(){var v=Number($('fqJump').value);if(!v||v<1)return;api('freqSkip',v).then(function(r){if(r&&r.ok){setPos(r.next);toast(r.next+'번째부터 가져와요');$('fqJump').value='';cov()}})};
+  cov();
   if(FQ.busy){G(true);msg(FQ.m)}else if(FQ.items.length)draw();else if(FQ.done&&O())O().innerHTML=FQ.done;
   })();
   $('rlist').onclick=function(){startRecent('list')};
