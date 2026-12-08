@@ -57,6 +57,8 @@
   button.tint{background:var(--d1);border-color:var(--brand);color:var(--brand);font-weight:700;flex:1}
   button.ghost{border-color:transparent;color:var(--muted);background:transparent}
   button.small{min-height:36px;padding:0 12px;font-size:.88rem}
+  .spk{padding:4px 8px;line-height:0;vertical-align:middle}
+  button.spk{color:var(--brand)}
   .judge{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}
   .judge button{min-height:56px;font-weight:700}
   .judge .sel{box-shadow:0 0 0 3px #00000022;font-weight:800}
@@ -286,13 +288,17 @@ function hint(t){var r=jaRead(t);return r.charAt(0)+r.slice(1).replace(/./g,'＿
 
 document.addEventListener('DOMContentLoaded',function(){var e=$('toast');if(e)e.addEventListener('click',function(){e.classList.remove('show')})});
 /* ===== speech ===== */
+var ICO_SPK='<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+function spkBtns(id){return '<button class="small ghost spk" id="'+id+'" title="듣기" aria-label="듣기">'+ICO_SPK+'</button>'}
+function exSpk(t){return ' <button class="small ghost spk" data-sayd="'+encodeURIComponent(jaBase(t))+'" title="듣기" aria-label="예문 듣기">'+ICO_SPK+'</button>'}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-sayd]');if(!b)return;e.stopPropagation();e.preventDefault();speak(decodeURIComponent(b.getAttribute('data-sayd')))},true);
 function speak(text){
   if(!window.speechSynthesis||!text)return;
   speechSynthesis.cancel();
   var u=new SpeechSynthesisUtterance(jaBase(text));u.lang='ja-JP';u.rate=Number(S.settings.speech_rate)||1;
   var v=speechSynthesis.getVoices().filter(function(x){return /^ja/i.test(x.lang)});
-  if(S.settings.speech_voice){var m=v.filter(function(x){return x.name===S.settings.speech_voice});if(m.length)u.voice=m[0]}
-  else if(v.length)u.voice=v[0];
+  var m=S.settings.speech_voice?v.filter(function(x){return x.name===S.settings.speech_voice}):[]; // saved choice, else Kyoko (Mac), else the first
+  var pick=m[0]||v.filter(function(x){return /^Kyoko/i.test(x.name)})[0]||v[0];if(pick)u.voice=pick;
   speechSynthesis.speak(u);
 }
 
@@ -609,14 +615,14 @@ function exOpen(c){return canOpen(c)?' data-exmore role="button" aria-label="다
 function delBtn(x,slot){return slot==null?'':'<button class="small ghost delx" data-exr="'+slot+'" aria-label="예문 바꾸기" title="예문 바꾸기" style="padding:6px 8px;opacity:.4">↻</button>'}
 function emptySlot(slot,c){return '<div class="ex"'+(c?exOpen(c):'')+' style="margin-top:8px;opacity:.6"><div class="en">예문 없음 <button class="small ghost delx" data-exr="'+slot+'" style="opacity:.8;padding:6px 8px">＋ 만들기</button>'+(c?chev(c):'')+'</div></div>'}
 function mainDel(c){return c.example?delBtn(c.example,0):''}
-function ex2Html(c){if(S.moreEx!==c.id)return '';var o=(c.others||[])[0];if(!o||!o.en)return emptySlot(1);return '<div class="ex" style="margin-top:8px"><div class="en">'+escK(o.en)+delBtn(o,1)+'</div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}
+function ex2Html(c){if(S.moreEx!==c.id)return '';var o=(c.others||[])[0];if(!o||!o.en)return emptySlot(1);return '<div class="ex" style="margin-top:8px"><div class="en">'+escK(o.en)+exSpk(o.en)+delBtn(o,1)+'</div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}
 function hidBox(c){
   if(c.example||!(c.hidden||[]).length)return '';
   return '<div class="ex"'+exOpen(c)+' style="cursor:pointer;opacity:.7"><div class="ko">삭제한 예문 '+c.hidden.length+'개'+chev(c)+'</div></div>'+moreList(c);
 }
 function moreList(c){
   if(S.moreEx!==c.id)return '';
-  var h=(c.others||[]).slice(1).map(function(o){return '<div class="ex" style="margin-top:8px"><div class="en">'+escK(o.en)+'</div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}).join('');
+  var h=(c.others||[]).slice(1).map(function(o){return '<div class="ex" style="margin-top:8px"><div class="en">'+escK(o.en)+exSpk(o.en)+'</div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}).join('');
   if((c.hidden||[]).length)h+='<div class="sub" style="margin-top:12px">삭제한 예문</div>'+c.hidden.map(function(o){return '<div class="ex" style="margin-top:6px;opacity:.65"><div class="en">'+esc(o.en)+' <button class="small" data-exres="'+esc(o.id)+'">복구</button></div>'+(o.ko?'<div class="ko">'+esc(o.ko)+'</div>':'')+'</div>'}).join('');
   return h;
 }
@@ -775,7 +781,7 @@ function itemHidden(c,i){
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+dots(c)+'</div>'
     +'<div style="font-size:1.1rem;font-weight:600;margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
     +(S.hide&&ex&&ex.ko?'<div class="ex" style="margin-top:8px"><div class="ko" style="margin:0">'+esc(ex.ko)+'</div></div>':'')
-    +'<div class="row" style="margin-top:10px;justify-content:flex-end"><button class="small ghost" data-say="'+i+'" aria-label="발음 듣기">🔊</button><button class="small" data-peek="'+i+'">일본어 보기</button></div>';
+    +'<div class="row" style="margin-top:10px;justify-content:flex-end"><button class="small ghost spk" data-say="'+i+'" aria-label="발음 듣기">'+ICO_SPK+'</button><button class="small" data-peek="'+i+'">일본어 보기</button></div>';
 }
 function lkP(t){return String(t||'').replace(/\[[^\]]*\]/g,'')}
 /* ---- linking: bottom sheet with the full cards of the words in one pool ---- */
@@ -900,10 +906,10 @@ function itemInner(c,i){
   if(isHid(c))return itemHidden(c,i);
   var ex=c.example,ctx=c.occurrences.filter(function(o){return o.context&&o.context!==c.text})[0];
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+srcLbl(c)+dots(c)+'</div>'
-    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span> <button class="small ghost" data-say="'+i+'" aria-label="발음 듣기">🔊</button></div>'
+    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span> <button class="small ghost spk" data-say="'+i+'" aria-label="발음 듣기">'+ICO_SPK+'</button></div>'
     +'<div style="margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
     +(c.usage&&!rankOf(c)?'<div class="sub">'+esc(c.usage)+'</div>':'')
-    +(ex&&ex.en?'<div class="ex" style="margin-top:8px"'+exOpen(c)+'><div class="en">'+escK(ex.en)+mainDel(c)+(ex.ko?'':chev(c))+'</div>'+(ex.ko?'<div class="ko">'+esc(ex.ko)+chev(c)+'</div>':'')+'</div>'+ex2Html(c)+moreList(c):emptySlot(0,c)+ex2Html(c)+hidBox(c))
+    +(ex&&ex.en?'<div class="ex" style="margin-top:8px"'+exOpen(c)+'><div class="en">'+escK(ex.en)+exSpk(ex.en)+mainDel(c)+(ex.ko?'':chev(c))+'</div>'+(ex.ko?'<div class="ko">'+esc(ex.ko)+chev(c)+'</div>':'')+'</div>'+ex2Html(c)+moreList(c):emptySlot(0,c)+ex2Html(c)+hidBox(c))
     +(ctx?'<div class="ctx"><div class="src">원본 대사'+(ctx.source?' · '+esc(ctx.source):'')+'</div>'+esc(ctx.context)+'</div>':'')
     +actsRow(c,(i==='lk'?'':'<button class="small ghost" data-link="'+i+'" style="margin-left:auto">🔗'+(c.ln>1?' '+(c.ln-1):'')+'</button>')+'<button class="small ghost" data-hold="'+i+'"'+(i==='lk'?' style="margin-left:auto"':'')+'>'+'보류'+'</button>',true)+memoHtml(c)+memoEditHtml(c)+exHtml(c);
 }
@@ -1038,9 +1044,9 @@ function renderCard(){
   }
   if(S.revealed){
     html+='<hr style="border:none;border-top:1px solid var(--line);margin:16px 0">';
-    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+escK(c.text)+'</span> <button class="small ghost" id="spk" title="발음 듣기 (P)">🔊</button></div>';
+    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+escK(c.text)+'</span> '+spkBtns('spk')+'</div>';
     if(hasKanji(c.text))html+='<div class="sub">'+esc(jaRead(c.text))+'</div>';
-    if(ex&&ex.en)html+='<div class="ex"'+exOpen(c)+'><div class="en">'+escK(ex.en)+' <button class="small ghost" id="spk2">🔊</button>'+mainDel(c)+(ex.ko?'':chev(c))+'</div></div>'+ex2Html(c)+moreList(c);
+    if(ex&&ex.en)html+='<div class="ex"'+exOpen(c)+'><div class="en">'+escK(ex.en)+' '+spkBtns('spk2')+''+mainDel(c)+(ex.ko?'':chev(c))+'</div></div>'+ex2Html(c)+moreList(c);
     if(!ex||!ex.en)html+=emptySlot(0,c)+ex2Html(c)+hidBox(c);
     c.occurrences.filter(function(o){return o.context}).forEach(function(o){
       html+='<div class="ctx"><div class="src">원본 대사'+(o.source?' · '+esc(o.source):'')+'</div>'+esc(o.context)+'</div>';
