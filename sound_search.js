@@ -18,7 +18,7 @@
       var cho = Math.floor(c / 588), jung = Math.floor((c % 588) / 28), jong = c % 28;
       var k = CHO[cho];
       if (lang === 'ja' && cho === 10) k = 'J';            // ㅆ: 일어에서는 つ(쓰/츠/쯔)
-      var vw = JUNG[jung]; if (lang === 'zh' && jung === 6) vw = 'ye';   // ㅕ: 중어 ian(뎬, 톈)
+      var vw = JUNG[jung]; if (lang === 'zh' && jung === 6) vw = jong === 21 && /[SJ]/.test(k) ? 'o' : 'ye';   // ㅕ: 중어 ian(뎬, 셴), 셩·졍=sheng·zheng
       if (lang === 'zh' && jong === 8) { out += k + vw + 'R'; continue; } // 얼(er)
       out += k + vw + JONG[jong];
     }
@@ -92,7 +92,9 @@
         .replace(/Jy/g, 'J').replace(/Ji/g, 'Ju')            // 지=즈, 시=스, 샤=사
         .replace(/(wi|yu|u)ye/g, 'we').replace(/wie/g, 'we').replace(/yue/g, 'we').replace(/ywe/g, 'we').replace(/ie/g, 'ye')
         .replace(/ou/g, 'o').replace(/ei/g, 'e').replace(/uo/g, 'wo').replace(/ua/g, 'wa')
-        .replace(/u/g, 'o').replace(/yo/g, 'yo')             // 웅=옹, 우=오 (헷갈리기 쉬움)
+        .replace(/wi/g, 'o')                                 // ü: 취=추=츄, 뉘=누, 위=우
+        .replace(/u/g, 'o').replace(/yo/g, 'o')              // 웅=옹, 우=오, 요=오 (초보가 헷갈리기 쉬움)
+        .replace(/[aeo]R/g, 'R')                             // er: 얼=알=어ㄹ
         .replace(/([KTPJHNMR])ye/g, '$1e')                   // 뎬=덴, 몐=멘
         .replace(/([aieo])\1+/g, '$1').replace(/N+/g, 'N');
     }
@@ -101,7 +103,11 @@
   function itemKey(text, lang) {
     if (lang === 'ja') return kanaKey(jaReading(text));
     var py = []; String(text || '').replace(/\[([^\]]*)\]/g, function (m, p) { py.push(p); return m; });
-    return py.length ? pinyinKey(py.join(' ')) : '';
+    if (!py.length) return '';
+    var joined = py.join(' '), k1 = pinyinKey(joined);
+    if (!/(^|[^a-z])f|[aeiou]f/i.test(joined.normalize('NFD'))) return k1;
+    var k2 = pinyinKey(joined.normalize('NFD').replace(/f/gi, 'h'));   // f 는 '푸'로도 '후'로도 적으니 둘 다
+    return k2 === k1 ? k1 : [k1, k2];
   }
   function queryKey(q, lang) {
     q = String(q || '').trim();
@@ -113,6 +119,7 @@
   }
   // 0 = 발음 완전 일치, 1 = 앞부분 일치, 2 = 포함, -1 = 아님
   function soundRank(key, qk) {
+    if (Array.isArray(key)) { var best = -1; key.forEach(function (k) { var r = soundRank(k, qk); if (r >= 0 && (best < 0 || r < best)) best = r; }); return best; }
     if (!key || !qk || qk.replace(/[aiueoyw]/g, '').length < 1 || qk.length < 2) return -1;
     var at = key.indexOf(qk);
     return key === qk ? 0 : at === 0 ? 1 : at > 0 && qk.length >= 4 ? 2 : -1;   // 한 글자짜리는 앞부분만
