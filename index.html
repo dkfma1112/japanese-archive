@@ -875,7 +875,7 @@ function lkRender(){
   $('lkChips').querySelector('[data-add]').onclick=function(){LK.mode='add';lkRender()};
   var body=$('lkBody');
   if(LK.mode==='add'){
-    body.innerHTML='<input id="lkQ" type="search" placeholder="연결할 단어나 뜻 검색 (없으면 새로 등록)" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px"><div id="lkRes" class="lk-res"></div>'
+    body.innerHTML='<input id="lkQ" type="search" placeholder="연결할 단어·뜻·한글 발음 검색 (없으면 새로 등록)" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px"><div id="lkRes" class="lk-res"></div>'
       +(cards.length?'':'<p class="sub">아직 연결된 단어가 없어요. 떠오르는 단어를 검색해서 연결해 보세요.</p>');
     $('lkQ').oninput=function(){clearTimeout(LK.t);LK.t=setTimeout(lkSearch,250)};
     $('lkQ').focus();
@@ -979,7 +979,7 @@ function showList(){
   var title=S.mode==='recent'?'최근 등록 단어 '+q.length+'개':'오늘 볼 단어 '+q.length+'개';
   var html='<div class="card"><div class="meaning">'+title+'</div>'
     +'<p class="sub">미리 훑어보는 화면이에요. 여기서는 복습 기록이 남지 않아요. 난이도와 보류(삭제)만 바꿀 수 있어요.</p>'
-    +'<input id="lq" type="search" placeholder="목록에서 검색 (표현 · 뜻 · 예문)" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;margin-top:6px"><p id="lqc" class="sub hidden" style="margin:6px 0 0"></p>'
+    +'<input id="lq" type="search" placeholder="목록에서 검색 (표현 · 뜻 · 예문 · 한글 발음)" style="width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px;margin-top:6px"><p id="lqc" class="sub hidden" style="margin:6px 0 0"></p>'
     +'<div class="row"><button id="lgo" class="primary">카드로 복습 시작</button></div></div>';
   q.forEach(function(c,i){html+='<div id="li_'+i+'" class="card" style="margin-top:10px;padding:14px 16px'+(c.held?';opacity:.55':'')+'">'+itemInner(c,i)+'</div>'});
   html+='<div class="row"><button id="lgo2" class="primary">카드로 복습 시작</button><button id="lback" class="ghost">처음으로</button></div>';
@@ -995,8 +995,8 @@ function showList(){
   };
   function hayOf(c){return (c.text+' '+c.meaning+' '+(c.usage||'')+' '+(c.note||'')+' '+(c.example?c.example.en+' '+c.example.ko:'')+' '+c.occurrences.map(function(o){return o.context}).join(' ')).toLowerCase()}
   $('lq').oninput=function(){
-    var k=$('lq').value.trim().toLowerCase(),n=0;
-    q.forEach(function(c,i){var ok=!k||hayOf(c).indexOf(k)>=0;$('li_'+i).style.display=ok?'':'none';if(ok)n++});
+    var k=$('lq').value.trim().toLowerCase(),n=0,V=window.vocaSound,qk=V&&k?V.queryKey(k,'ja'):'';
+    q.forEach(function(c,i){var ok=!k||hayOf(c).indexOf(k)>=0||(qk&&V.soundRank(c._sk!=null?c._sk:(c._sk=V.itemKey(c.text,'ja')),qk)>=0);$('li_'+i).style.display=ok?'':'none';if(ok)n++});
     $('lqc').classList.toggle('hidden',!k);$('lqc').textContent=n?n+'개 찾았어요':'찾는 표현이 없어요';
   };
   $('lback').onclick=function(){S.session=null;showStart()};
@@ -1266,7 +1266,8 @@ async function startSupabase(){
     await Promise.all([
       window.supabase?null:loadStudyScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js','sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7'),
       typeof sch_initial==='function'?null:loadStudyScript('./scheduler.js'),
-      window.createVocaAsiaBackend?null:loadStudyScript('./supabase_backend.js')
+      window.createVocaAsiaBackend?null:loadStudyScript('./supabase_backend.js'),
+      window.vocaSound?null:loadStudyScript('./sound_search.js').catch(function(){})
     ]);
     if(!EN_AUTH)EN_AUTH=window.supabase.createClient(window.EN_SUPABASE_CONFIG.url,window.EN_SUPABASE_CONFIG.anonKey,
       {auth:{storageKey:'ja_supabase_auth:'+new URL(window.EN_SUPABASE_CONFIG.url).host.split('.')[0],detectSessionInUrl:false}});

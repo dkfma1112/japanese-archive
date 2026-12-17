@@ -649,10 +649,13 @@
       async linkSearch(query) {
         const q = norm(query);
         if (!q) return [];
+        // 한글 발음(수우지쯔, 쉐시)·로마자도 찾는다: 완전 일치 > 앞부분 > 포함 순
+        const V = globalThis.vocaSound, qk = V ? V.queryKey(query, schema) : '';
         return (await items()).map(x => {
           const label = x.e.expression_text, t = norm(label), m = norm(x.e.meaning_ko);
+          const sr = qk ? V.soundRank(V.itemKey(label, schema), qk) : -1;
           return {id: x.id, text: label, meaning: x.e.meaning_ko || '', lg: x.e.link_group || '',
-            rank: t === q ? 0 : t.startsWith(q) ? 1 : t.includes(q) ? 2 : m.includes(q) ? 3 : -1};
+            rank: t === q ? 0 : t.startsWith(q) ? 1 : sr === 0 ? 1.5 : t.includes(q) ? 2 : sr === 1 ? 2.5 : m.includes(q) ? 3 : sr === 2 ? 4 : -1};
         }).filter(x => x.rank >= 0).sort((a, b) => a.rank - b.rank || a.text.length - b.text.length).slice(0, 15);
       },
       async linkGet(key) {
