@@ -261,6 +261,49 @@
       }
     }
 
+
+    /* ---------- 중국어 병음 검사·수리 (옛 서버 checkPinyin_ 이식): 한자마다 [병음] 하나 ---------- */
+    const HZ = '\\u4e00-\\u9fff', TONED = /[āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]/;
+    const pyNorm = v => String(v || '').replace(/([。！？!?])\s*\[[\s\S]*$/, '$1')        // 문장 뒤에 병음만 한 번 더 붙은 것
+      .replace(/\[\s*([^\[\]]*?)\s*\]/g, '[$1]')
+      .replace(new RegExp('([' + HZ + ']+)\\[([^\\[\\]]+)\\]', 'g'), (m, h, b) => {     // 工作[gōng zuò] → 工[gōng]作[zuò]
+        const sy = b.trim().split(/\s+/);
+        return h.length < 2 || sy.length !== h.length ? m : [...h].map((c, i) => c + '[' + sy[i] + ']').join('');
+      });
+    const pyOk = v => {
+      const rest = String(v || '').replace(new RegExp('[' + HZ + ']\\[[^\\]\\s]+\\]', 'g'), '');
+      return !!v && !new RegExp('[' + HZ + '\\[\\]]').test(rest) && !TONED.test(rest);
+    };
+    const pyPlain = v => String(v || '').replace(/\[[^\]]*\]/g, '').replace(/[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]+/g, '').replace(/\s+/g, '').trim();
+    const pyAssemble = (zh, py) => {
+      const sy = (Array.isArray(py) ? py : String(py || '').split(/\s+/)).map(x => String(x).trim()).filter(x => /[A-Za-zāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜü]/.test(x));
+      if (!sy.length || sy.length !== (String(zh).match(new RegExp('[' + HZ + ']', 'g')) || []).length) return '';
+      let i = 0;
+      return String(zh).replace(new RegExp('[' + HZ + ']', 'g'), c => c + '[' + sy[i++] + ']');
+    };
+    // 舒服[shū]服[fu] 처럼 단어를 한 번 쓰고 또 붙인 것 → 舒[shū]服[fu]
+    const pyDedupe = (v, word) => {
+      const w = pyPlain(word);
+      if (w.length < 2 || !new RegExp('^[' + HZ + ']+$').test(w)) return v;
+      const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return String(v || '').replace(new RegExp(esc(w) + '(\\[[^\\]]*\\])' + esc(w.slice(1)) + '(?=\\[)', 'g'), w[0] + '$1' + w.slice(1));
+    };
+    // texts: [{text, word}] → 같은 순서의 고친 글 ('' = 못 고침). 일어는 그대로.
+    async function pyFix(list) {
+      if (schema !== 'zh') return list.map(x => x.text);
+      const out = list.map(x => pyNorm(pyDedupe(x.text, x.word)));
+      const need = out.map((t, i) => ({i, t})).filter(x => x.t && !pyOk(x.t)).map(x => ({i: x.i, plain: pyPlain(x.t)}));
+      if (!need.length) return out;
+      const ai = await aiJson('Give the pinyin of each numbered Chinese text. "py" is an array with exactly one pinyin syllable (tone marks, contextual reading) for each Chinese character, in order, nothing for punctuation, digits or Latin letters. Example: zh "他们走了。" -> py ["tā","men","zǒu","le"].\n' +
+        'Return ONLY a JSON array of {"k":"<number as given>","py":[...]}.\n\n' + need.map((x, n) => n + '. ' + x.plain).join('\n'), 'gpt-4.1-mini');
+      const got = new Map((ai.ok && Array.isArray(ai.value) ? ai.value : []).filter(Boolean).map(d => [String(d.k), d.py]));
+      need.forEach((x, n) => {
+        const t = pyAssemble(x.plain, got.get(String(n)));
+        out[x.i] = t && pyOk(t) && pyPlain(t) === x.plain ? t : '';
+      });
+      return out;
+    }
+
     async function generate(expression, meaning, avoid) {
       const count = avoid ? 1 : 3;
       const result = await aiJson('Write ' + count + ' short, natural ' + language + ' study examples for a Korean learner. ' + readingRule + ' ' +
@@ -268,8 +311,10 @@
         '. Return only a JSON array of objects {"en":"target-language example","ko":"natural Korean translation"}.' +
         (avoid ? ' Avoid these examples: ' + avoid.slice(0, 6).map(x => text(x, 200)).join(' | ') : ''));
       if (!result.ok) return result;
-      const pairs = (Array.isArray(result.value) ? result.value : [result.value])
+      let pairs = (Array.isArray(result.value) ? result.value : [result.value])
         .filter(x => x && text(x.en, 300) && text(x.ko, 300));
+      const fixed = await pyFix(pairs.map(x => ({text: text(x.en, 300), word: expression})));
+      pairs = pairs.map((x, i) => ({...x, en: fixed[i]})).filter(x => x.en);
       return pairs.length ? {ok: true, pairs: pairs.slice(0, count), model: result.model}
         : {ok: false, error: '결과가 비어 있어요'};
     }
@@ -514,6 +559,13 @@
         }
       });
       if (!result.length && failed) return {ok: false, error: firstError || 'AI 응답 오류. 다시 가져와 주세요'};
+      if (schema === 'zh' && result.length) {
+        const fx = await pyFix(result.flatMap(x => [{text: x.expression, word: x.word}, {text: text(x.example_en, 300), word: x.word}]));
+        result.forEach((x, i) => {
+          if (fx[2 * i]) x.expression = fx[2 * i];
+          if (!fx[2 * i + 1]) { x.example_en = ''; x.example_ko = ''; } else x.example_en = fx[2 * i + 1];
+        });
+      }
       return {ok: true, items: result, next, asked: selected.length, dropped};
     }
 
@@ -638,13 +690,20 @@
         }
         return {ok: true, done, remaining: missing.length - done};
       },
+      async pinyinFix(list) { return pyFix(Array.isArray(list) ? list.slice(0, 80) : []); },
       async quickAdd(input) {
         const value = text(input, 300);
         if (!value) return {ok: false, error: '내용이 비어 있어요'};
         const ai = await aiJson('Extract a useful ' + language + ' expression for a Korean learner. ' + readingRule + ' ' +
           'Return only JSON with expression, meaning_ko, example_en, example_ko and optional note, type, pos and grammar_tags. Input: ' + JSON.stringify(value));
         if (!ai.ok) return ai;
-        return {...await capture([Array.isArray(ai.value) ? ai.value[0] : ai.value], true), model: ai.model};
+        const entry = {...(Array.isArray(ai.value) ? ai.value[0] : ai.value)};
+        if (schema === 'zh' && entry.expression) {
+          const [ex, en] = await pyFix([{text: text(entry.expression, 200), word: entry.expression}, {text: text(entry.example_en, 300), word: entry.expression}]);
+          if (ex) entry.expression = ex;
+          entry.example_en = en; if (!en) entry.example_ko = '';
+        }
+        return {...await capture([entry], true), model: ai.model};
       },
       async linkSearch(query) {
         const q = norm(query);
