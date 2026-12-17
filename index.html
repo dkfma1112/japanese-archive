@@ -799,7 +799,7 @@ function itemHidden(c,i){
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+dots(c)+'</div>'
     +'<div style="font-size:1.1rem;font-weight:600;margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
     +(S.hide&&ex&&ex.ko?'<div class="ex" style="margin-top:8px"><div class="ko" style="margin:0">'+esc(ex.ko)+'</div></div>':'')
-    +'<div class="row" style="margin-top:10px;justify-content:flex-end"><button class="small" data-peek="'+i+'">일본어 보기</button></div>';
+    +'<div class="row" style="margin-top:10px;justify-content:flex-end">'+exSpk(c.text)+'<button class="small" data-peek="'+i+'">일본어 보기</button></div>';
 }
 function lkP(t){return String(t||'').replace(/\[[^\]]*\]/g,'')}
 /* ---- linking: bottom sheet with the full cards of the words in one pool ---- */
@@ -952,7 +952,7 @@ function itemInner(c,i){
   if(isHid(c))return itemHidden(c,i);
   var ex=c.example,ctx=c.occurrences.filter(function(o){return o.context&&o.context!==c.text})[0];
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+srcLbl(c)+dots(c)+'</div>'
-    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span></div>'
+    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span>'+exSpk(c.text)+'</div>'
     +'<div style="margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
     +(c.usage&&!rankOf(c)?'<div class="sub">'+esc(c.usage)+'</div>':'')
     +(ex&&ex.en?'<div class="ex" style="margin-top:8px"'+exOpen(c)+'><div class="en">'+escK(ex.en)+exSpk(ex.en)+mainDel(c)+(ex.ko?'':chev(c))+'</div>'+(ex.ko?'<div class="ko">'+esc(ex.ko)+chev(c)+'</div>':'')+'</div>'+ex2Html(c)+moreList(c):emptySlot(0,c)+ex2Html(c)+hidBox(c))
@@ -1090,7 +1090,7 @@ function renderCard(){
   }
   if(S.revealed){
     html+='<hr style="border:none;border-top:1px solid var(--line);margin:16px 0">';
-    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+escK(c.text)+'</span></div>';
+    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+escK(c.text)+'</span>'+exSpk(c.text)+'</div>';
     if(hasKanji(c.text))html+='<div class="sub">'+esc(jaRead(c.text))+'</div>';
     if(ex&&ex.en)html+='<div class="ex"'+exOpen(c)+'><div class="en">'+escK(ex.en)+' '+spkBtns('spk2')+''+mainDel(c)+(ex.ko?'':chev(c))+'</div></div>'+ex2Html(c)+moreList(c);
     if(!ex||!ex.en)html+=emptySlot(0,c)+ex2Html(c)+hidBox(c);
