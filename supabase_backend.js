@@ -250,8 +250,8 @@
       return {ok: true, examples: rows.map(cardExample), skipped};
     }
 
-    async function aiJson(prompt) {
-      const response = await sheetsCall('ask', [prompt]);
+    async function aiJson(prompt, model) {
+      const response = await sheetsCall('ask', model ? [prompt, model] : [prompt]);
       if (!response?.ok) return response || {ok: false, error: 'AI 응답 오류'};
       try {
         const cleaned = response.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -474,30 +474,47 @@
       }
       const next = boundary !== null ? boundary + 1 : last + 1;
       if (!selected.length) return {ok: true, items: [], next, end: true};
+      // 8개씩 묶어 동시에 요청하고, 이상한 단어는 그 단어만 뺀다(하나 때문에 전체를 버리지 않음)
+      const furiRule = schema === 'ja'
+        ? 'Write furigana in SQUARE brackets right after each run of kanji, e.g. 食[た]べる, 今日[きょう], 勉強[べんきょう]する, 気[き]を使[つか]う; plain text if there is no kanji. Never use round parentheses for readings.'
+        : 'Write base-tone pinyin in SQUARE brackets after every single Hanzi, e.g. 学[xué]习[xí]. Never use round parentheses.';
+      const batches = [];
+      for (let offset = 0; offset < selected.length; offset += 8) batches.push(selected.slice(offset, offset + 8));
+      const askBatch = batch => aiJson('Build casual spoken ' + language + ' study cards for a Korean learner who wants everyday conversational ' + language + ' as heard in dramas. ' +
+        'Return ONLY a JSON array with exactly one object per input row, in the same order. Fields: ' +
+        'id (copy exactly), word (copy exactly as given), ' +
+        'expression (the given word itself, unchanged, with readings added. ' + furiRule + ' Do not change the spelling, kanji or kana of the word), ' +
+        'meaning_ko (short natural Korean meaning as used in conversation), ' +
+        'example_en (ONE short natural casual ' + language + ' sentence using the word, readings in the same bracket format), ' +
+        'example_ko (natural Korean translation), ' +
+        'skip (true only for proper nouns or meaningless fragments, else false). ' +
+        (schema === 'zh' ? 'Also include type (word, pattern, concept, sentence), pos in Korean and grammar_tags from: ' + grammarTags.join(', ') + '. ' : '') +
+        '\nROWS: ' + JSON.stringify(batch.map(x => ({id: x.sheet_row, word: x.word, reading: x.reading}))), 'gpt-4.1-mini');
+      const looseNorm = v => norm(String(v || '').replace(/[(（][^)）]*[)）]/g, ''));
+      const answers = await Promise.all(batches.map(b => askBatch(b).catch(e => ({ok: false, error: String(e?.message || e)}))));
       const result = [];
-      for (let offset = 0; offset < selected.length; offset += 8) {
-        const batch = selected.slice(offset, offset + 8);
-        const prompt = 'Build casual spoken ' + language + ' study cards for a Korean learner. ' + readingRule +
-          ' Return only a JSON array, exactly one object per input row. Copy its id exactly. ' +
-          'Fields: id, expression, meaning_ko, example_en (one natural target-language sentence), example_ko, skip (boolean). ' +
-          'Skip only proper names or meaningless fragments. ' +
-          (schema === 'zh' ? 'Also include type (word, pattern, concept, sentence), pos in Korean and grammar_tags from: ' + grammarTags.join(', ') + '. ' : '') +
-          JSON.stringify(batch.map(x => ({id: x.sheet_row, word: x.word, reading: x.reading})));
-        const ai = await aiJson(prompt);
-        if (!ai.ok) return ai;
-        const byId = new Map((Array.isArray(ai.value) ? ai.value : []).filter(Boolean).map(x => [Number(x.id), x]));
+      let failed = 0, dropped = 0, firstError = '';
+      answers.forEach((ai, i) => {
+        const batch = batches[i];
+        if (!ai.ok) { failed++; dropped += batch.length; firstError = firstError || ai.error; return; }
+        const list = (Array.isArray(ai.value) ? ai.value : []).filter(Boolean);
+        const byId = new Map(list.map(x => [Number(x.id), x]));
+        const byWord = new Map(list.map(x => [norm(x.word), x]));
         for (const row of batch) {
-          const generated = byId.get(row.sheet_row);
-          if (!generated) return {ok: false, error: 'AI 응답에 누락된 단어가 있어요. 다시 가져와 주세요'};
+          const generated = byId.get(row.sheet_row) || byWord.get(norm(row.word));
+          if (!generated) { dropped++; continue; }
           if (generated.skip === true) continue;
-          const expression = text(generated.expression, 200), meaning = text(generated.meaning_ko, 200);
-          if (!expression || !meaning || norm(expression) !== norm(row.word)) {
-            return {ok: false, error: 'AI 응답의 표기가 원본 단어와 달라요. 다시 가져와 주세요'};
-          }
+          let expression = text(generated.expression, 200);
+          const meaning = text(generated.meaning_ko, 200);
+          if (!meaning) { dropped++; continue; }
+          // 읽기를 ( )로 붙였으면 떼고, 표기가 원본과 다르면 원본 단어를 그대로 쓴다
+          if (norm(expression) !== norm(row.word)) expression = looseNorm(expression) === norm(row.word) ? text(row.word, 200) : '';
+          if (!expression) { dropped++; continue; }
           result.push({...generated, ...row, expression, meaning_ko: meaning});
         }
-      }
-      return {ok: true, items: result, next, asked: selected.length};
+      });
+      if (!result.length && failed) return {ok: false, error: firstError || 'AI 응답 오류. 다시 가져와 주세요'};
+      return {ok: true, items: result, next, asked: selected.length, dropped};
     }
 
     async function grammar(action, grammarId, progress) {
