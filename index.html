@@ -190,24 +190,41 @@
 
 <script>
 /* ===== API bridge: Apps Script in production, MockApi in local dev ===== */
+var PAGE_DB=new URLSearchParams(location.search).get('db');
+var USE_SUPABASE=PAGE_DB!=='sheets'&&!(window.google&&google.script&&google.script.run)&&!window.MockApi;
+var EN_CALL=null,EN_AUTH=null,EN_USER='';
+function studyStorage(key){return USE_SUPABASE?key+':supabase:'+EN_USER:key}
+var PERF={rows:[],max:80};
+function perfAdd(name,t0,serverMs,ok){
+  var total=Math.round(performance.now()-t0),server=serverMs==null?null:Number(serverMs),row={at:new Date(),name:name,total:total,server:server,wait:server==null?null:Math.max(0,total-server),ok:ok!==false};
+  PERF.rows.unshift(row);if(PERF.rows.length>PERF.max)PERF.rows.length=PERF.max;
+  try{console.info('[속도]',name,total+'ms',server==null?'':('서버 '+server+'ms / 대기 '+row.wait+'ms'))}catch(e){}
+  return row;
+}
+function sheetsRequest(name,args){
+  if(!CFG.url||!CFG.key)return Promise.reject(new Error('AI 연결은 Sheets 모드에서 한 번 설정해 주세요'));
+  return fetch(CFG.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({key:CFG.key,name:name,args:args})})
+    .then(function(r){return r.json()})
+    .then(function(j){
+      if(j&&j.ok)return j;
+      if(j&&j.error==='auth')throw new Error('접속 키가 맞지 않아요. 설정에서 다시 입력해 주세요');
+      throw new Error((j&&j.error)||'서버 오류');
+    });
+}
 function api(name){
-  var args=[].slice.call(arguments,1);
-  return new Promise(function(res,rej){
-    if(window.google&&google.script&&google.script.run){
-      google.script.run.withSuccessHandler(res).withFailureHandler(function(e){rej(e)})['api_'+name].apply(null,args);
-    }else if(window.MockApi){
-      Promise.resolve().then(function(){return window.MockApi[name].apply(null,args)}).then(res,rej);
-    }else if(CFG.url&&CFG.key){
-      fetch(CFG.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({key:CFG.key,name:name,args:args})})
-        .then(function(r){return r.json()})
-        .then(function(j){
-          if(j&&j.ok)res(j.data);
-          else if(j&&j.error==='auth'){rej(new Error('접속 키가 맞지 않아요. 설정에서 다시 입력해 주세요'))}
-          else rej(new Error((j&&j.error)||'서버 오류'));
-        })
-        .catch(function(e){rej(new Error('연결을 확인해 주세요'))});
-    }else rej(new Error('no backend'));
-  });
+  var args=[].slice.call(arguments,1),t0=performance.now(),call;
+  if(window.google&&google.script&&google.script.run){
+    call=new Promise(function(res,rej){google.script.run.withSuccessHandler(res).withFailureHandler(rej)['api_'+name].apply(null,args)});
+  }else if(window.MockApi){
+    call=Promise.resolve().then(function(){return window.MockApi[name].apply(null,args)});
+  }else if(USE_SUPABASE){
+    call=Promise.resolve().then(function(){if(!EN_CALL)throw new Error('이메일 로그인이 필요해요');return EN_CALL(name,args)});
+  }else{
+    return sheetsRequest(name,args).then(function(j){
+      perfAdd(name,t0,j.meta&&j.meta.server_ms,true);return j.data;
+    },function(e){perfAdd(name,t0,null,false);throw e});
+  }
+  return call.then(function(v){perfAdd(name,t0,null,true);return v},function(e){perfAdd(name,t0,null,false);throw e});
 }
 
 /* ===== PWA config: server URL + secret key live only on this device ===== */
@@ -243,8 +260,8 @@ var S={hide:0,peek:{},session:null,queue:[],total:0,done:0,seen:{},cur:null,reve
   last:null,pending:[],flushing:false,rv:{},ev:{},dl:{},dq:{},view:'start',editNote:null,addEx:null,moreEx:null,ask:null,mode:'smart',listItems:[],counts:{wrong:0,unsure:0,correct:0},settings:{}};
 var PKEY='ja_pending_v1';
 
-function loadPending(){try{S.pending=JSON.parse(localStorage.getItem(PKEY)||'[]')}catch(e){S.pending=[]}}
-function savePending(){try{localStorage.setItem(PKEY,JSON.stringify(S.pending))}catch(e){}}
+function loadPending(){try{S.pending=JSON.parse(localStorage.getItem(studyStorage(PKEY))||'[]')}catch(e){S.pending=[]}}
+function savePending(){try{localStorage.setItem(studyStorage(PKEY),JSON.stringify(S.pending))}catch(e){}}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]}).replace(/([\u4e00-\u9fff\u3005\u3006\u30f6]+)\[([^\]]+)\]/g,'<ruby>$1<rt>$2</rt></ruby>')}
 function unruby(s){return String(s==null?'':s).replace(/<ruby>([\s\S]*?)<rt>([\s\S]*?)<\/rt><\/ruby>/g,'$1[$2]')}
 function escT(s){return unruby(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -309,6 +326,7 @@ function renderSync(){
   b.classList.remove('hidden');b.classList.add('warn');b.textContent='⏳'+n;b.title='동기화 대기 '+n+'개';
 }
 function flush(){
+  if(USE_SUPABASE&&!EN_CALL)return Promise.resolve();
   if(S.flushing||!S.pending.length){renderSync();return Promise.resolve()}
   S.flushing=true;
   function step(){
@@ -356,9 +374,9 @@ function setCount(n){$('rcnt').value=n;$('rcv').textContent=n+'개';[].forEach.c
 /* ===== resume the "recent words" session (list/card position survives leaving to the start screen; kept until finished, cleared by ✕ or a new pick) ===== */
 var RR_KEY='ja_resume_recent';
 function dayKey(){var d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()}
-function loadRR(){try{var o=JSON.parse(localStorage.getItem(RR_KEY)||'null');if(!o||!o.ids||!o.ids.length)return null;return o}catch(e){return null}}
+function loadRR(){try{var o=JSON.parse(localStorage.getItem(studyStorage(RR_KEY))||'null');if(!o||!o.ids||!o.ids.length)return null;return o}catch(e){return null}}
 function ageLbl(day){try{var p=String(day).split('-'),d=new Date(+p[0],+p[1]-1,+p[2]),n=new Date(),t=new Date(n.getFullYear(),n.getMonth(),n.getDate()),k=Math.round((t-d)/864e5);return k<=0?'':k===1?' (어제)':' ('+k+'일 전)'}catch(e){return ''}}
-function clearRR(){try{localStorage.removeItem(RR_KEY)}catch(e){}}
+function clearRR(){try{localStorage.removeItem(studyStorage(RR_KEY))}catch(e){}}
 /* where the list was being read: the first card still on screen */
 function topCard(){var q=S.listItems||[];for(var i=0;i<q.length;i++){var el=$('li_'+i);if(!el||!el.offsetParent)continue;var r=el.getBoundingClientRect();if(r.bottom>120)return{id:q[i].id,off:Math.round(r.top)}}return null}
 function goTop(rs){var t=rs.top,i=-1;if(t)(S.listItems||[]).forEach(function(c,k){if(c.id===t.id)i=k});var el=i>=0?$('li_'+i):null;window.scrollTo(0,el?Math.max(0,Math.round(el.getBoundingClientRect().top+window.scrollY-t.off)):(rs.y||0))}
@@ -367,7 +385,7 @@ function saveResume(){
     if(S.mode!=='recent'||(S.view!=='list'&&S.view!=='card')||!S.queue||!S.queue.length)return;
     var ids=[],seen={};S.queue.forEach(function(c){if(!seen[c.id]&&!c.held){seen[c.id]=1;ids.push(c.id)}});
     if(!ids.length)return;
-    localStorage.setItem(RR_KEY,JSON.stringify({day:dayKey(),sid:S.session,ids:ids,done:S.done||0,total:S.total||0,counts:S.counts,view:S.view,y:S.view==='list'?Math.round(window.scrollY):0,top:S.view==='list'?topCard():null,hide:S.hide?1:0}));
+    localStorage.setItem(studyStorage(RR_KEY),JSON.stringify({day:dayKey(),sid:S.session,ids:ids,done:S.done||0,total:S.total||0,counts:S.counts,view:S.view,y:S.view==='list'?Math.round(window.scrollY):0,top:S.view==='list'?topCard():null,hide:S.hide?1:0}));
   }catch(e){}
 }
 function resumeRecent(){
@@ -457,7 +475,7 @@ function showStart(){try{saveResume()}catch(e){}try{dropHeld()}catch(e){}if(type
   $('rcnt').oninput=function(){setCount($('rcnt').value);setMode('count')};
   [].forEach.call(document.querySelectorAll('[data-cp]'),function(b){b.onclick=function(){setCount(b.dataset.cp);setMode('count')}});
   $('rsrc').addEventListener('change',updInfo);$('rkn').addEventListener('change',updInfo);$('rnw').addEventListener('change',function(){if($('rnw').checked)$('rkn').checked=false;updInfo()});$('rkn').addEventListener('change',function(){if($('rkn').checked)$('rnw').checked=false});$('rsrc').addEventListener('change',newCnt);newCnt();
-  setCount(50);setDays(7);setMode('days');$('main').insertAdjacentHTML('beforeend','<p class="sub" style="text-align:center;margin:14px 0">あ 후리가나 켜기/끄기 · ☰ 오늘 목록 · ↶ 되돌리기 · ⏳ 동기화 대기</p>');(function(){var d=new Date(),m=new Date(d.getFullYear(),d.getMonth(),d.getDate()),f=Math.max((d-m)/864e5,.0001);api('recentCount',{days:f,excludeKnown:false,source:'all'}).then(function(r){var e=$('rtoday');if(e&&r&&r.n!=null)e.textContent='오늘 +'+r.n}).catch(function(){})})();if(rr){$('rresume').onclick=resumeRecent;$('rresx').onclick=function(){clearRR();showStart()}}$('rinfo_t').onclick=function(){$('rhelp').classList.toggle('hidden')};$('ptog').onclick=function(){$('pbox').classList.toggle('hidden')};
+  setCount(50);setDays(7);setMode('days');$('main').insertAdjacentHTML('beforeend','<p class="sub" style="text-align:center;margin:14px 0">あ 후리가나 켜기/끄기 · ☰ 오늘 목록 · ↶ 되돌리기 · ⏳ 동기화 대기</p>');(function(){var d=new Date(),m=USE_SUPABASE?sch_dueDate(d,0):new Date(d.getFullYear(),d.getMonth(),d.getDate()),f=Math.max((d-m)/864e5,.0001);api('recentCount',{days:f,excludeKnown:false,source:'all'}).then(function(r){var e=$('rtoday');if(e&&r&&r.n!=null)e.textContent='오늘 +'+r.n}).catch(function(){})})();if(rr){$('rresume').onclick=resumeRecent;$('rresx').onclick=function(){clearRR();showStart()}}$('rinfo_t').onclick=function(){$('rhelp').classList.toggle('hidden')};$('ptog').onclick=function(){$('pbox').classList.toggle('hidden')};
   $('pre').onchange=function(){var f=loadPresets()[$('pre').value];if(f){applyRecent(f);$('pname').value=$('pre').value}};
   $('psave').onclick=function(){var n=$('pname').value.trim();if(!n)return toast('이름을 적어 주세요');var p=loadPresets();p[n]=readRecent();if(savePresets(p)){toast('저장했어요');showStart();applyRecent(p[n]);$('pre').value=n;$('pname').value=n}};
   $('pdel').onclick=function(){var n=$('pre').value;if(!n)return;var p=loadPresets();delete p[n];savePresets(p);toast('삭제했어요');showStart()};
@@ -467,7 +485,7 @@ function showStart(){try{saveResume()}catch(e){}try{dropHeld()}catch(e){}if(type
 var RMODE='days',RINF=0,RTK=0;
 function setMode(m){RMODE=m;var a=$('rowD'),b=$('rowC');if(a)a.classList.toggle('off',m!=='days');if(b)b.classList.toggle('off',m!=='count');updInfo()}
 function setDays(n){n=Math.max(1,Math.min(60,Math.round(Number(n))||7));$('rds').value=n;$('rdv').textContent=n+'일'}
-function updInfo(){clearTimeout(RINF);var el=$('rinfo');if(!el)return;if(RMODE!=='days'){el.textContent='';return}var d=Number($('rds').value),tk=++RTK;el.textContent=d+'일 → 세는 중…';RINF=setTimeout(function(){api('recentCount',{days:d,source:getSeg('rsrc'),excludeKnown:$('rkn').checked,newOnly:$('rnw').checked}).then(function(r){if(tk===RTK&&$('rinfo'))$('rinfo').textContent=d+'일 → '+(r&&r.n!=null?r.n+'개':'')}).catch(function(){if(tk===RTK&&$('rinfo'))$('rinfo').textContent=''})},350)}
+function updInfo(){clearTimeout(RINF);var el=$('rinfo');if(!el)return;if(RMODE!=='days'){el.textContent='';return}var d=Number($('rds').value),tk=++RTK;el.textContent=d+'일 → 세는 중…';RINF=setTimeout(function(){if($('rinfo')!==el||!$('rsrc')||!$('rkn')||!$('rnw'))return;api('recentCount',{days:d,source:getSeg('rsrc'),excludeKnown:$('rkn').checked,newOnly:$('rnw').checked}).then(function(r){if(tk===RTK&&$('rinfo'))$('rinfo').textContent=d+'일 → '+(r&&r.n!=null?r.n+'개':'')}).catch(function(){if(tk===RTK&&$('rinfo'))$('rinfo').textContent=''})},350)}
 function newCnt(){var e=$('rnwc');if(!e)return;api('recentCount',{days:0,source:getSeg('rsrc'),excludeKnown:false,newOnly:true}).then(function(r){var e2=$('rnwc');if(e2&&r&&r.n!=null)e2.textContent=' ('+r.n+')'}).catch(function(){})}
 function dimKn(){}
 function readRecent(){return{scope:RMODE==='count'?'count':String(Math.max(1,Math.min(60,Number($('rds').value)||7))),count:clamp5($('rcnt').value,5,300),source:getSeg('rsrc'),sort:getSeg('rsort'),excludeKnown:$('rkn').checked,newOnly:$('rnw').checked}}
@@ -1176,20 +1194,88 @@ $('btnList').onclick=showList;
 window.addEventListener('online',flush);
 
 /* ===== boot ===== */
-loadPending();renderSync();
 var purged=false,lastWarm=0;
-function purgeOnce(){if(purged)return;purged=true;api('purgeDeleted').catch(function(){})}
-function warmUp(){if(Date.now()-lastWarm<240000)return;lastWarm=Date.now();api('warm').catch(function(){})}
-/* fast start: draw the start screen from the last settings kept on this phone, then refresh when the server answers */
-var SC_KEY='ja_settings_c',SC0=null;try{SC0=JSON.parse(localStorage.getItem(SC_KEY)||'null')}catch(e){}
-if(needSetup())showSetup();else{
-  if(SC0&&SC0.s&&typeof SC0.s==='object'){S.settings=SC0.s;showStart()}
-  api('settings').then(function(s){S.settings=s||{};try{localStorage.setItem(SC_KEY,JSON.stringify({s:S.settings}))}catch(e){}}).catch(function(){}).then(function(){
-    var shown=SC0&&SC0.s;
-    if(!shown)showStart();
-    else if(S.view==='start'&&JSON.stringify(S.settings)!==JSON.stringify(SC0.s)){var ae=document.activeElement;if(!(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&$('main').contains(ae)))showStart()}
-    flush();warmUp();purgeOnce()});
+function purgeOnce(){if(purged||USE_SUPABASE)return;purged=true;api('purgeDeleted').catch(function(){})}
+function warmUp(){if(USE_SUPABASE||Date.now()-lastWarm<240000)return;lastWarm=Date.now();api('warm').catch(function(){})}
+var SC_KEY='ja_settings_c';
+function bootStudy(){
+  loadPending();renderSync();
+  var cached=null;try{cached=JSON.parse(localStorage.getItem(studyStorage(SC_KEY))||'null')}catch(e){}
+  if(cached&&cached.s&&typeof cached.s==='object'){S.settings=cached.s;showStart()}
+  api('settings').then(function(s){
+    S.settings=s||{};try{localStorage.setItem(studyStorage(SC_KEY),JSON.stringify({s:S.settings}))}catch(e){}
+  }).then(function(){
+    if(!cached||!cached.s)showStart();
+    else if(S.view==='start'&&JSON.stringify(S.settings)!==JSON.stringify(cached.s)){
+      var ae=document.activeElement;if(!(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)&&$('main').contains(ae)))showStart();
+    }
+    flush();warmUp();purgeOnce();
+  }).catch(function(e){
+    if(!cached||!cached.s){
+      if(USE_SUPABASE)showBackendError(e,bootStudy);
+      else{showStart();flush();warmUp();purgeOnce()}
+    }
+  });
 }
+function dbLink(value){
+  var url=new URL(location.href);if(value)url.searchParams.set('db',value);else url.searchParams.delete('db');
+  return url.pathname+url.search;
+}
+function showBackendError(error,retry){
+  $('main').innerHTML='<div class="card"><p>일본어 보카에 연결하지 못했어요.</p><p class="sub" id="en-error"></p>'
+    +'<div class="row"><button class="primary" id="en-retry">다시 시도</button><a href="'+esc(dbLink('sheets'))+'">기존 Sheets로 열기</a></div></div>';
+  $('en-error').textContent=error&&error.message||'연결을 확인해 주세요';
+  $('en-retry').onclick=retry;
+}
+function loadStudyScript(url,integrity){
+  return new Promise(function(resolve,reject){
+    var script=document.createElement('script');script.src=url;
+    if(integrity){script.integrity=integrity;script.crossOrigin='anonymous'}
+    script.onload=resolve;script.onerror=function(){script.remove();reject(new Error('앱 연결 파일을 읽지 못했어요'))};
+    document.head.appendChild(script);
+  });
+}
+function enterSupabase(session){
+  EN_USER=session.user.id;
+  EN_CALL=window.createVocaAsiaBackend(EN_AUTH,'ja',function(name,args){
+    return sheetsRequest(name,args).then(function(j){return j.data});
+  });
+  EN_AUTH.auth.onAuthStateChange(function(event){if(event==='SIGNED_OUT')location.reload()});
+  bootStudy();
+}
+function showEmailLogin(){
+  $('main').innerHTML='<form class="card" id="en-login"><p><b>일본어 보카 로그인</b></p>'
+    +'<div class="field"><label for="en-email">이메일</label><input id="en-email" type="email" autocomplete="username" required></div>'
+    +'<div class="field"><label for="en-password">앱 로그인 비밀번호</label><input id="en-password" type="password" autocomplete="current-password" required></div>'
+    +'<p class="sub" id="en-login-msg" aria-live="polite"></p><div class="row"><button class="primary" id="en-signin">로그인</button>'
+    +'<a href="'+esc(dbLink('sheets'))+'">기존 Sheets로 열기</a></div></form>';
+  $('en-login').onsubmit=async function(event){
+    event.preventDefault();var go=$('en-signin');go.disabled=true;
+    try{
+      var r=await EN_AUTH.auth.signInWithPassword({email:$('en-email').value.trim(),password:$('en-password').value});
+      if(r.error||!r.data.session)throw new Error('이메일과 앱 로그인 비밀번호를 확인해 주세요');
+      $('en-password').value='';enterSupabase(r.data.session);
+    }catch(e){$('en-login-msg').textContent=e.message;go.disabled=false}
+  };
+}
+async function startSupabase(){
+  $('main').textContent='일본어 보카 연결 중…';
+  try{
+    if(!window.EN_SUPABASE_CONFIG)await loadStudyScript('./supabase_config.js');
+    if(!window.EN_SUPABASE_CONFIG||!window.EN_SUPABASE_CONFIG.anonKey)throw new Error('일본어 보카 공개 키를 설정해 주세요');
+    await Promise.all([
+      window.supabase?null:loadStudyScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/dist/umd/supabase.js','sha384-FwcSWLQVADltHPNUvAcFYVAWQOxfo21+ooyn1d4/w2k41CctUzs4Fn9o3nO11RE7'),
+      typeof sch_initial==='function'?null:loadStudyScript('./scheduler.js'),
+      window.createVocaAsiaBackend?null:loadStudyScript('./supabase_backend.js')
+    ]);
+    if(!EN_AUTH)EN_AUTH=window.supabase.createClient(window.EN_SUPABASE_CONFIG.url,window.EN_SUPABASE_CONFIG.anonKey,
+      {auth:{storageKey:'ja_supabase_auth:'+new URL(window.EN_SUPABASE_CONFIG.url).host.split('.')[0],detectSessionInUrl:false}});
+    var r=await EN_AUTH.auth.getSession();
+    if(r.error)throw r.error;
+    if(r.data.session)enterSupabase(r.data.session);else showEmailLogin();
+  }catch(e){showBackendError(e,startSupabase)}
+}
+if(USE_SUPABASE)startSupabase();else if(needSetup())showSetup();else bootStudy();
 if('serviceWorker' in navigator&&location.protocol==='https:'&&!(window.google&&google.script))navigator.serviceWorker.register('sw.js').catch(function(){});
 var AT=null;
 function openAdd(){$('qaCard').classList.remove('hidden');$('qaOut').innerHTML='';$('btnAdd').textContent='×';$('btnAdd').classList.add('on');document.body.classList.add('addopen');$('qaIn').focus()}

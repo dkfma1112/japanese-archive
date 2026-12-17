@@ -1,0 +1,679 @@
+/* global sch_initial, sch_recent, sch_dueDate, sch_iso, sch_toDate, sch_select,
+          sch_shuffle, sch_next, sch_fold, sch_parseLadder */
+(function () {
+  'use strict';
+  const day = date => sch_iso(sch_dueDate(date, 0)).slice(0, 10);
+  const id = prefix => prefix + '_' + crypto.randomUUID().replaceAll('-', '');
+  const now = () => new Date().toISOString();
+  const text = (value, limit) => String(value || '').trim().slice(0, limit);
+  const norm = value => text(value, 10000).replace(/\[[^\]]*\]/g, '').normalize('NFKC').toLowerCase().replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim();
+  const grammarTags = ['기본 어순', '是/有/在', '시간·장소 위치', '不/没', '의문문', '수량사·양사', '的/地/得', '지시·의문대명사',
+  '了/过/着', '진행', '조동사', '결과보어', '방향보어', '정도보어', '가능보어', '시간량·횟수', '비교문',
+  '把자문', '被자문', '연동문', '겸어문', '접속사', '조건문', '양보문', '강조'];
+  const cardExample = row => ({id: row.example_id, en: row.example_en, ko: row.translation_ko || ''});
+  const insert = (table, values) => ({table, values});
+  const edit = (table, id, values, version) => ({table, id, values, ...(version == null ? {} : {version})});
+  const stateResult = state => ({
+    row_version: Number(state.row_version), due_at: sch_iso(sch_toDate(state.due_at)),
+    interval_days: Number(state.interval_days || 0)
+  });
+  const exampleRow = (expression_id, en, ko, timestamp) => ({
+    example_id: id('ex'), expression_id, example_en: en, translation_ko: ko, example_type: 'AI',
+    is_favorite: false, is_review_enabled: true, created_at: timestamp, updated_at: timestamp, row_version: 1
+  });
+
+  function item(row) {
+    return {...row, id: row.e.expression_id, lifecycle: row.e.lifecycle_state || 'unseen',
+      difficulty: Number(row.e.difficulty_level || 0), state: row.state || sch_initial()};
+  }
+
+  function recentRow(x) {
+    const o = x.occ[0] || {};
+    const created = sch_toDate(x.e.created_at);
+    const imported = o.import_batch_id && sch_iso(sch_toDate(o.created_at)) === sch_iso(created);
+    return {id: x.id, lifecycle: x.lifecycle, difficulty: x.difficulty, created: imported ? null : created,
+      season: Number(o.season_no || 0), episode: Number(o.episode_no || 0), srcRow: Number(o.source_row || 0),
+      source: o.resource_name || '', correct_streak: x.state.correct_streak || 0};
+  }
+
+  function chooseRecent(rows, options, date, count) {
+    return sch_recent(rows.filter(x => !options.newOnly || x.lifecycle === 'unseen'), {
+      count, days: Number(options.days || 0), sort: options.sort || 'recent',
+      excludeKnown: options.excludeKnown !== false, source: options.source || 'all', now: date
+    });
+  }
+
+  function card(x, groupSizes, schema, lastExample) {
+    const e = x.e;
+    const enabled = x.examples.filter(z => z.example_en && z.is_review_enabled).map(cardExample);
+    if (schema === 'ja' && enabled.length > 1) {
+      const candidates = enabled.filter(x => x.id !== lastExample);
+      const picked = candidates[Math.floor(Math.random() * candidates.length)];
+      enabled.splice(enabled.indexOf(picked), 1);
+      enabled.unshift(picked);
+    }
+    const lg = e.link_group || '';
+    return {id: x.id, text: e.expression_text, meaning: e.meaning_ko || '', usage: e.usage_note || '',
+      type: e.type || 'word', pos: e.pos || '', tags: e.grammar_tags || '', structure: e.structure || '',
+      note: e.personal_note || '', difficulty: x.difficulty, ev: Number(e.row_version),
+      rv: Number(x.state.row_version), lc: x.lifecycle, isNew: x.lifecycle === 'unseen',
+      example: enabled[0] || null, others: enabled.slice(1, 10),
+      hidden: x.examples.filter(z => z.example_en && !z.is_review_enabled).slice(0, 10).map(cardExample),
+      occurrences: x.occ.map(o => {
+        const code = o.season_no && o.episode_no
+          ? 'S' + String(o.season_no).padStart(2, '0') + 'E' + String(o.episode_no).padStart(2, '0')
+          : o.episode_code_raw;
+        return {source: [o.resource_name, code].filter(Boolean).join(' '), context: o.original_context || ''};
+      }), lg, ln: groupSizes.get(lg) || 0};
+  }
+
+  window.createVocaAsiaBackend = function (client, schema, sheetsCall) {
+    if (!['ja', 'zh'].includes(schema)) throw new Error('Invalid vocabulary schema');
+    const db = client.schema(schema);
+    const language = schema === 'ja' ? 'Japanese' : 'Simplified Mandarin Chinese';
+    const readingRule = schema === 'ja'
+      ? 'Use furigana in brackets after each kanji run, e.g. 食[た]べる, and no brackets after kana.'
+      : 'Use base-tone pinyin in brackets after every single Hanzi, e.g. 学[xué]习[xí].';
+    const languageMetadata = x => schema === 'zh' ? {
+      type: ['word', 'pattern', 'concept', 'sentence'].includes(x.type) ? x.type : 'word',
+      pos: text(x.pos, 20), grammar_tags: String(x.grammar_tags || '').split(/[,，]/).map(x => x.trim())
+        .filter(x => grammarTags.includes(x)).join(', ')
+    } : {};
+    const diffCache = new Map();
+    function parse(result) {
+      if (result.error) throw Object.assign(new Error(result.error.message), {code: result.error.code});
+      return result.data;
+    }
+    const rpc = async (method, args) => parse(await db.rpc(method, args));
+    const write = changes => changes.length && rpc('study_write', {p_changes: changes});
+    const items = async (ids = null, details = false) =>
+      (await rpc('study_items', {p_ids: ids, p_details: details})).map(item);
+    async function all(query, order) {
+      const rows = [];
+      for (let offset = 0; ; offset += 500) {
+        const page = parse(await query().order(order).range(offset, offset + 499));
+        rows.push(...page);
+        if (page.length < 500) return rows;
+      }
+    }
+    const one = async query => parse(await query.maybeSingle());
+    const settingRows = () => all(() => db.from('settings').select('*'), 'setting_key');
+    const resources = () => all(() => db.from('resources').select('*'), 'resource_id');
+    const settings = async () => Object.fromEntries((await settingRows()).map(r => [
+      r.setting_key, ['integer', 'number'].includes(r.value_type) ? Number(r.setting_value)
+        : r.value_type === 'boolean' ? String(r.setting_value).toUpperCase() === 'TRUE' : (r.setting_value || '')
+    ]));
+    const getHistory = filter => all(() => filter(db.from('review_history').select('*')), 'row_order');
+    const historyFor = expression => getHistory(q => q.eq('expression_id', expression));
+    const lookup = (table, key, value) => one(db.from(table).select('*').eq(key, value));
+
+    async function cards(ids, summary, includeArchived = false) {
+      if (!ids.length) return [];
+      const detail = await items(ids, true);
+      const groups = new Map();
+      const relevant = new Set(detail.map(x => x.e.link_group).filter(Boolean));
+      if (relevant.size) {
+        const groupRows = summary || await all(() => db.from('expressions').select('link_group')
+          .is('deleted_at', null).in('link_group', [...relevant]), 'row_order');
+        for (const x of groupRows) {
+          const g = x.e ? x.e.link_group : x.link_group;
+          if (relevant.has(g)) groups.set(g, (groups.get(g) || 0) + 1);
+        }
+      }
+      const last = new Map();
+      if (schema === 'ja' && ids.length) {
+        const events = parse(await db.from('review_history').select('expression_id,example_id')
+          .is('undone_at', null).order('row_order', {ascending:false}).limit(400));
+        for (const event of events) if (!last.has(event.expression_id)) last.set(event.expression_id, event.example_id);
+      }
+      const byId = new Map(detail.filter(x => includeArchived || x.lifecycle !== 'archived').map(x => [x.id, card(x, groups, schema, last.get(x.id))]));
+      return ids.map(key => byId.get(key)).filter(Boolean);
+    }
+
+    async function open(mode, opts) {
+      const date = new Date();
+      const [summary, prefs] = await Promise.all([items(), mode === 'smart' ? settings() : {}]);
+      const candidates = summary.map(recentRow);
+      const target = opts.target || prefs.daily_target || 30;
+      const ratioPct = opts.ratioPct ?? prefs.new_item_ratio_percent ?? 20;
+      const recentPct = Math.max(0, Math.min(100, Number(opts.recentPct || 0)));
+      let ids;
+      if (mode === 'recent') ids = chooseRecent(candidates, opts, date, Math.min(1000, Number(opts.count) || 20)).map(x => x.id);
+      else {
+        const wanted = Math.round(target * recentPct / 100);
+        const recent = wanted ? chooseRecent(candidates, {excludeKnown: true}, date, wanted).map(x => x.id) : [];
+        const selected = new Set(recent);
+        const others = summary.filter(x => !selected.has(x.id)).map(x => ({
+          id: x.id, lifecycle: x.lifecycle, difficulty: x.difficulty, due_at: sch_toDate(x.state.due_at),
+          review_count: x.state.review_count, correct_streak: x.state.correct_streak
+        }));
+        ids = sch_shuffle(recent.concat(sch_select(others, {target: target - recent.length, ratioPct, now: date}).map(x => x.id)));
+      }
+      const {session, resumed} = await rpc('open_study', {p_fresh: !!opts.fresh,
+        p_session: {session_id: id('ses'), mode, queue: ids, selection_config: mode === 'recent' ? {recent: opts} : {target, ratioPct, recentPct}}});
+      if (resumed) {
+        const judged = new Set((await getHistory(q => q.eq('session_id', session.session_id).is('undone_at', null))).map(r => r.expression_id));
+        ids = (session.queue || []).filter(key => !judged.has(key));
+      }
+      const result = await cards(ids, summary, true);
+      return {session_id: session.session_id, cards: result, total: result.length, resumed, target, ratioPct};
+    }
+
+    async function submit(ev) {
+      const duplicate = () => lookup('review_history', 'client_event_id', ev.client_event_id);
+      if (await duplicate()) return {ok: true, dup: true};
+      const [expression, state, prefs, past] = await Promise.all([
+        lookup('expressions', 'expression_id', ev.expression_id), lookup('review_state', 'expression_id', ev.expression_id),
+        settings(), historyFor(ev.expression_id)
+      ]);
+      if (!state || !expression) return {ok: false, error: 'no_state'};
+      if (ev.expected_version !== undefined && Number(ev.expected_version) !== Number(state.row_version)) {
+        return {ok: false, conflict: true, state: stateResult(state)};
+      }
+      const retry = past.some(row => row.session_id === ev.session_id && !row.undone_at);
+      const date = new Date();
+      const timestamp = date.toISOString();
+      const review_id = id('rev');
+      const algorithm = prefs.scheduler_algorithm || 'ladder_v1_test';
+      const changes = [insert('review_history', {review_id, expression_id: ev.expression_id,
+        example_id: ev.example_id || null, session_id: ev.session_id, reviewed_at: timestamp,
+        judgment: ev.judgment, hint_used: !!ev.hint_used, answer_revealed: !!ev.answer_revealed,
+        response_ms: ev.response_ms || null, client_event_id: ev.client_event_id, algorithm_version: algorithm})];
+      let output = state;
+      if (!retry) {
+        const {lifecycle_state, ...scheduled} = sch_next(state, ev.judgment, !!ev.hint_used, sch_parseLadder(prefs.scheduler_intervals_days), date);
+        output = {...scheduled, last_reviewed_at: timestamp, algorithm_version: algorithm, updated_at: timestamp, row_version: Number(state.row_version) + 1};
+        changes.push(edit('review_state', ev.expression_id, output, state.row_version),
+          edit('expressions', ev.expression_id, {lifecycle_state, updated_at: timestamp, row_version: Number(expression.row_version) + 1}, expression.row_version));
+      } else {
+        changes.push(edit('review_state', ev.expression_id, {row_version: state.row_version}, state.row_version));
+      }
+      try { await write(changes); }
+      catch (error) {
+        if (error.code === '23505' && await duplicate()) return {ok: true, dup: true};
+        if (error.code !== '40001') throw error;
+        const current = await lookup('review_state', 'expression_id', ev.expression_id);
+        return {ok: false, conflict: true, state: stateResult(current || state)};
+      }
+      return {ok: true, review_id, retry, state: stateResult(output)};
+    }
+
+    async function undo(review_id) {
+      const event = await lookup('review_history', 'review_id', review_id);
+      if (!event) return {ok: false, error: 'not_found'};
+      if (event.undone_at) return {ok: true, already: true};
+      const expressionId = event.expression_id;
+      const [expression, state, prefs, history] = await Promise.all([
+        lookup('expressions', 'expression_id', expressionId), lookup('review_state', 'expression_id', expressionId),
+        settings(), historyFor(expressionId)
+      ]);
+      if (!expression || !state) return {ok: false, error: 'no_state'};
+      const timestamp = now();
+      const {lifecycle_state, ...folded} = sch_fold(history.map(r => ({...r, reviewed_at: sch_toDate(r.reviewed_at) || new Date(0),
+        undone: !!r.undone_at || r.review_id === review_id})), sch_parseLadder(prefs.scheduler_intervals_days));
+      const next = {...folded, updated_at: timestamp, row_version: Number(state.row_version) + 1};
+      await write([edit('review_history', review_id, {undone_at: timestamp}), edit('review_state', expressionId, next, state.row_version),
+        edit('expressions', expressionId, {lifecycle_state, updated_at: timestamp, row_version: Number(expression.row_version) + 1}, expression.row_version)]);
+      return {ok: true, state: stateResult(next)};
+    }
+
+    async function patchExpression(key, values, expected) {
+      const old = await lookup('expressions', 'expression_id', key);
+      if (!old) return {ok: false, error: 'not_found'};
+      const conflict = {ok: false, conflict: true, version: Number(old.row_version),
+        state: old.lifecycle_state, level: Number(old.difficulty_level)};
+      if (expected != null && Number(expected) !== Number(old.row_version)) return conflict;
+      const version = Number(old.row_version) + 1;
+      try {
+        await write([edit('expressions', key, {...values, updated_at: now(), row_version: version}, old.row_version)]);
+      } catch (error) {
+        if (error.code !== '40001') throw error;
+        const current = await lookup('expressions', 'expression_id', key);
+        return {...conflict, version: Number(current.row_version), state: current.lifecycle_state, level: Number(current.difficulty_level)};
+      }
+      return {ok: true, version, state: values.lifecycle_state, level: values.difficulty_level};
+    }
+
+    async function addExamples(key, pairs) {
+      const current = await all(() => db.from('examples').select('example_en').eq('expression_id', key), 'row_order');
+      const have = new Set(current.map(x => text(x.example_en, 300).toLowerCase()));
+      const timestamp = now(), rows = [];
+      let skipped = 0;
+      for (const pair of (pairs || []).slice(0, 10)) {
+        const en = text(pair.en, 300), ko = text(pair.ko, 300);
+        if (!en || !ko) continue;
+        if (have.has(en.toLowerCase())) { skipped++; continue; }
+        have.add(en.toLowerCase());
+        rows.push(exampleRow(key, en, ko, timestamp));
+      }
+      await write(rows.map(x => insert('examples', x)));
+      return {ok: true, examples: rows.map(cardExample), skipped};
+    }
+
+    async function aiJson(prompt) {
+      const response = await sheetsCall('ask', [prompt]);
+      if (!response?.ok) return response || {ok: false, error: 'AI 응답 오류'};
+      try {
+        const cleaned = response.text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+        return {ok: true, value: JSON.parse(cleaned), model: response.model};
+      } catch {
+        return {ok: false, error: 'AI 응답을 읽지 못했어요'};
+      }
+    }
+
+    async function generate(expression, meaning, avoid) {
+      const count = avoid ? 1 : 3;
+      const result = await aiJson('Write ' + count + ' short, natural ' + language + ' study examples for a Korean learner. ' + readingRule + ' ' +
+        'Use this expression naturally: ' + text(expression, 200) + '. Korean meaning: ' + text(meaning, 200) +
+        '. Return only a JSON array of objects {"en":"target-language example","ko":"natural Korean translation"}.' +
+        (avoid ? ' Avoid these examples: ' + avoid.slice(0, 6).map(x => text(x, 200)).join(' | ') : ''));
+      if (!result.ok) return result;
+      const pairs = (Array.isArray(result.value) ? result.value : [result.value])
+        .filter(x => x && text(x.en, 300) && text(x.ko, 300));
+      return pairs.length ? {ok: true, pairs: pairs.slice(0, count), model: result.model}
+        : {ok: false, error: '결과가 비어 있어요'};
+    }
+
+    async function capture(entries, quick = false, frequencyChanges = []) {
+      const [summary, allResources, prefs] = await Promise.all([items(), resources(), settings()]);
+      const timestamp = now(), changes = [], ids = [];
+      const source = quick ? '당근띠' : frequencySource;
+      let resource = allResources.find(r => r.resource_name === source);
+      const known = new Map(summary.map(x => [norm(x.e.normalized_text || x.e.expression_text), x.id]));
+      let skipped = 0;
+      for (const entry of entries.slice(0, 400)) {
+        if (!entry) { skipped++; continue; }
+        const expression = text(entry.expression, 200), meaning = text(entry.meaning_ko, 200);
+        const en = text(entry.example_en, 300), ko = text(entry.example_ko, 300), normalized = norm(expression);
+        if (!expression || !meaning) { skipped++; continue; }
+        if (known.has(normalized)) {
+          if (quick) {
+            const key = known.get(normalized), added = await addExamples(key, [{en, ko}]);
+            return {ok: true, dup: true, id: key, text: expression, meaning,
+              example: en && ko ? {en, ko} : null, exampleAdded: !!added.examples.length};
+          }
+          skipped++; continue;
+        }
+        if (!resource) {
+          resource = {resource_id: quick ? 'res_me' : id('res'), resource_name: source,
+            resource_type: quick ? 'self' : 'frequency',
+            ...(schema === 'ja' && !quick ? {creator: 'Jiten.moe', canonical_url: 'https://jiten.moe/frequency-dictionaries'} : {}),
+            note: quick ? '직접 추가' : '', created_at: timestamp, updated_at: timestamp, row_version: 1};
+          changes.push(insert('resources', resource));
+        }
+        const expression_id = id('exp');
+        known.set(normalized, expression_id);
+        ids.push(expression_id);
+        changes.push(insert('expressions', {expression_id, expression_text: expression, meaning_ko: meaning,
+          normalized_text: normalized, usage_note: quick ? text(entry.note, 200) : (entry.hsk ? 'HSK ' + entry.hsk + ' · ' : '') + 'rank ' + (entry.rank || ''),
+          ...languageMetadata(entry), lifecycle_state: 'unseen',
+          difficulty_level: 0, created_at: timestamp, updated_at: timestamp, row_version: 1}));
+        const {lifecycle_state, ...initial} = sch_initial();
+        changes.push(insert('review_state', {...initial, expression_id, updated_at: timestamp, row_version: 1,
+          algorithm_version: prefs.scheduler_algorithm || 'ladder_v1_test'}));
+        changes.push(insert('occurrences', {occurrence_id: id('occ'), expression_id, resource_id: resource.resource_id,
+          created_at: timestamp}));
+        if (en && ko) changes.push(insert('examples', exampleRow(expression_id, en, ko, timestamp)));
+      }
+      await write([...changes, ...frequencyChanges]);
+      if (quick) {
+        if (!ids.length) return {ok: false, error: '표현을 만들지 못했어요'};
+        const entry = entries[0], en = text(entry.example_en, 300), ko = text(entry.example_ko, 300);
+        return {ok: true, dup: false, id: ids[0], text: text(entry.expression, 200), meaning: text(entry.meaning_ko, 200),
+          example: en && ko ? {en, ko} : null, exampleAdded: !!(en && ko)};
+      }
+      return {ok: true, added: ids.length, skipped, source};
+    }
+
+    async function linkChange(first, second, force) {
+      const allItems = await items();
+      const a = allItems.find(x => x.id === first), b = allItems.find(x => x.id === second);
+      if (!a || (second != null && (!b || first === second))) return {ok: false, error: '단어를 찾지 못했어요'};
+      const groupA = a.e.link_group, groupB = b?.e.link_group;
+      const members = key => key ? allItems.filter(x => x.e.link_group === key) : [];
+      const patch = (x, group) => edit('expressions', x.id, {link_group: group});
+      if (!b) {
+        const remaining = members(groupA).filter(x => x.id !== first);
+        const changes = groupA ? [patch(a, null)] : [];
+        if (remaining.length === 1) changes.push(patch(remaining.pop(), null));
+        await write(changes);
+        return {ok: true, removed: first, ids: remaining.map(x => x.id), n: remaining.length};
+      }
+      if (groupA && groupB && groupA !== groupB && !force) {
+        return {ok: false, merge: true, sizeA: members(groupA).length, sizeB: members(groupB).length};
+      }
+      const group = groupA || groupB || id('lg');
+      const joined = [...new Map([...members(groupA), ...members(groupB), a, b].map(x => [x.id, x])).values()];
+      await write(joined.filter(x => x.e.link_group !== group).map(x => patch(x, group)));
+      return {ok: true, group, ids: joined.map(x => x.id), n: joined.length};
+    }
+
+    async function stats() {
+      const date = new Date(), today = day(date);
+      const start = sch_dueDate(date, -400).toISOString(), end = sch_dueDate(date, 1);
+      const [summary, examples, history, sessions] = await Promise.all([
+        items(), all(() => db.from('examples').select('expression_id,example_en').eq('is_review_enabled', true), 'row_order'),
+        getHistory(q => q.gte('reviewed_at', start).is('undone_at', null)),
+        all(() => db.from('sessions').select('started_at').eq('mode', 'smart').gte('started_at', start), 'row_order')
+      ]);
+      const counted = summary.filter(x => x.lifecycle !== 'archived');
+      const withExamples = new Set(examples.filter(x => x.example_en).map(x => x.expression_id));
+      const withEx = counted.filter(x => withExamples.has(x.id)).length;
+      const cal = {}, open = {};
+      let weekN = 0, weekOk = 0;
+      for (const r of history) {
+        const t = sch_toDate(r.reviewed_at);
+        if (!t) continue;
+        const key = day(t);
+        cal[key] = (cal[key] || 0) + 1;
+        if (date - t <= 7 * 86400000) { weekN++; if (r.judgment === 'correct') weekOk++; }
+      }
+      for (const r of sessions) if (r.started_at) open[day(new Date(r.started_at))] = 1;
+      const daily = Array.from({length: 28}, (_, i) => {
+        const d = day(sch_dueDate(date, i - 27));
+        return {d, n: cal[d] || 0};
+      });
+      const missed = counted.filter(x => Number(x.state.wrong_count) > 0)
+        .map(x => ({id: x.id, text: x.e.expression_text, meaning: x.e.meaning_ko || '',
+          wrong: Number(x.state.wrong_count), reviews: Number(x.state.review_count)}))
+        .sort((a, b) => b.wrong - a.wrong || b.reviews - a.reviews).slice(0, 10);
+      return {ok: true, total: counted.length, reviewed: counted.filter(x => x.state.review_count > 0).length,
+        longTerm: counted.filter(x => x.lifecycle === 'long_term').length, withEx, noEx: counted.length - withEx,
+        dueToday: counted.filter(x => x.lifecycle !== 'on_hold' && x.state.review_count > 0
+          && x.state.due_at && new Date(x.state.due_at) < end).length,
+        daily, cal, open, today, weekN, weekOk, missed};
+    }
+
+    const firstRank = schema === 'ja' ? 1500 : 1;
+    const frequencySource = schema === 'ja' ? '회화 빈도 (드라마)' : 'HSK·빈도 단어';
+    function mergeRanges(ranges) {
+      const result = [];
+      for (const [start, end] of ranges.slice().sort((a, b) => a[0] - b[0])) {
+        const previous = result.at(-1);
+        if (previous && start <= previous[1] + 1) previous[1] = Math.max(previous[1], end);
+        else result.push([start, end]);
+      }
+      return result;
+    }
+    async function frequencyState() {
+      const rows = await settingRows();
+      const get = key => rows.find(x => x.setting_key === key);
+      const pointerRow = get('freq_pointer'), doneRow = get('freq_done');
+      let done = String(doneRow?.setting_value || '').split(',').map(x => /^(\d+)-(\d+)$/.exec(x.trim()))
+        .filter(Boolean).map(x => [Number(x[1]), Number(x[2])]);
+      if (!doneRow) {
+        const ranks = (await items()).map(x => /rank (\d+)/.exec(x.e.usage_note || '')?.[1])
+          .filter(Boolean).map(Number).sort((a, b) => a - b);
+        for (const rank of ranks) {
+          const tail = done.at(-1);
+          if (tail && rank - tail[1] <= 40) tail[1] = rank;
+          else done.push([rank, rank]);
+        }
+      }
+      const pointer = Number(pointerRow?.setting_value) || firstRank;
+      return {pointerRow, doneRow, pointer, done: mergeRanges(done), batch: Number(get('freq_batch')?.setting_value) || 30};
+    }
+    const covered = (rank, ranges) => ranges.some(([start, end]) => rank >= start && rank <= end);
+    function nextUncovered(rank, ranges) {
+      for (const [start, end] of ranges) if (rank >= start && rank <= end) rank = end + 1;
+      return rank;
+    }
+    function settingEdit(row, key, value, type) {
+      const values = {setting_value: String(value), value_type: type, updated_at: now(),
+        row_version: Number(row?.row_version || 0) + 1};
+      return row ? edit('settings', key, values, row.row_version) : insert('settings', {...values, setting_key: key});
+    }
+    function frequencyAdvance(state, rank, markDone) {
+      const changes = [settingEdit(state.pointerRow, 'freq_pointer', rank, 'integer')];
+      const from = nextUncovered(state.pointer, state.done);
+      if (markDone && rank > from) {
+        const ranges = mergeRanges([...state.done, [from, rank - 1]]);
+        changes.push(settingEdit(state.doneRow, 'freq_done', ranges.map(r => r.join('-')).join(','), 'text'));
+      }
+      return changes;
+    }
+    async function frequencyCoverage() {
+      const [state, result] = await Promise.all([frequencyState(),
+        db.from('frequency_words').select('rank').order('rank', {ascending: false}).limit(1)]);
+      const max = parse(result)[0]?.rank || 0;
+      const gaps = [];
+      let current = firstRank;
+      for (const [start, end] of state.done) {
+        if (end < current) continue;
+        if (start > max) break;
+        if (start > current) gaps.push([current, start - 1]);
+        current = end + 1;
+      }
+      if (current <= max) gaps.push([current, max]);
+      return {ok: true, done: state.done.slice(-12), nDone: state.done.length, gaps: gaps.slice(0, 8),
+        nGaps: gaps.length, max, first: firstRank, pointer: state.pointer};
+    }
+
+    async function frequencyNext(count) {
+      const [state, summary] = await Promise.all([frequencyState(), items()]);
+      const start = nextUncovered(state.pointer, state.done);
+      const known = new Set(summary.map(x => norm(x.e.normalized_text || x.e.expression_text)));
+      const requested = Math.max(5, Math.min(Number(count) || state.batch, 50));
+      const selected = [];
+      let last = start - 1, after = 0, boundary = null;
+      while (boundary === null || last === boundary) {
+        const rows = parse(await db.from('frequency_words').select(schema === 'ja' ? 'sheet_row,rank,word,reading' : 'sheet_row,rank,word,reading,hsk')
+          .gte('rank', start).gt('sheet_row', after).order('sheet_row').limit(250));
+        if (!rows.length) break;
+        for (const row of rows) {
+          after = row.sheet_row;
+          if (boundary !== null && row.rank !== boundary) { last = boundary + 1; break; }
+          last = row.rank;
+          if (covered(row.rank, state.done) || !row.word || known.has(norm(row.word))
+            || (schema === 'ja' && /^[ぁ-んー]{1,2}$/.test(row.word))) continue;
+          known.add(norm(row.word));
+          selected.push(row);
+          if (selected.length === requested) boundary = row.rank;
+        }
+        if (rows.length < 250) break;
+      }
+      const next = boundary !== null ? boundary + 1 : last + 1;
+      if (!selected.length) return {ok: true, items: [], next, end: true};
+      const result = [];
+      for (let offset = 0; offset < selected.length; offset += 8) {
+        const batch = selected.slice(offset, offset + 8);
+        const prompt = 'Build casual spoken ' + language + ' study cards for a Korean learner. ' + readingRule +
+          ' Return only a JSON array, exactly one object per input row. Copy its id exactly. ' +
+          'Fields: id, expression, meaning_ko, example_en (one natural target-language sentence), example_ko, skip (boolean). ' +
+          'Skip only proper names or meaningless fragments. ' +
+          (schema === 'zh' ? 'Also include type (word, pattern, concept, sentence), pos in Korean and grammar_tags from: ' + grammarTags.join(', ') + '. ' : '') +
+          JSON.stringify(batch.map(x => ({id: x.sheet_row, word: x.word, reading: x.reading})));
+        const ai = await aiJson(prompt);
+        if (!ai.ok) return ai;
+        const byId = new Map((Array.isArray(ai.value) ? ai.value : []).filter(Boolean).map(x => [Number(x.id), x]));
+        for (const row of batch) {
+          const generated = byId.get(row.sheet_row);
+          if (!generated) return {ok: false, error: 'AI 응답에 누락된 단어가 있어요. 다시 가져와 주세요'};
+          if (generated.skip === true) continue;
+          const expression = text(generated.expression, 200), meaning = text(generated.meaning_ko, 200);
+          if (!expression || !meaning || norm(expression) !== norm(row.word)) {
+            return {ok: false, error: 'AI 응답의 표기가 원본 단어와 달라요. 다시 가져와 주세요'};
+          }
+          result.push({...generated, ...row, expression, meaning_ko: meaning});
+        }
+      }
+      return {ok: true, items: result, next, asked: selected.length};
+    }
+
+    async function grammar(action, grammarId, progress) {
+      if (schema !== 'zh') throw new Error('중국어 앱 전용 기능입니다');
+      if (action === 'set') {
+        const value = Math.max(0, Math.min(2, Math.trunc(Number(progress) || 0)));
+        const row = await one(db.from('grammar').update({progress: value, updated_at: now()})
+          .eq('grammar_id', grammarId).select('progress'));
+        return row ? {ok: true, progress: row.progress} : {ok: false, error: 'not_found'};
+      }
+      const rows = await all(() => db.from('grammar').select('grammar_id,category,name,progress'), 'sheet_row');
+      return {ok: true, items: rows.map(x => ({id: x.grammar_id, cat: x.category || 1, name: x.name, progress: x.progress})), tags: grammarTags};
+    }
+
+    const routes = {
+      grammar,
+      freqCoverage: frequencyCoverage,
+      freqNext: frequencyNext,
+      async freqSkip(rank, markDone) {
+        const next = Math.max(1, Math.min(Math.trunc(Number(rank) || 1), 200000));
+        await write(frequencyAdvance(await frequencyState(), next, !!markDone));
+        return {ok: true, next};
+      },
+      async freqSave(selected, nextRank) {
+        const next = Math.trunc(Number(nextRank));
+        const changes = next > 0 ? frequencyAdvance(await frequencyState(), next, true) : [];
+        return {...await capture((selected || []).slice(0, 100), false, changes), next: next || null};
+      },
+      async recentCount(options = {}) {
+        const date = new Date();
+        const rows = (await items()).map(recentRow);
+        return {ok:true,n:chooseRecent(rows, options, date, rows.length).length};
+      },
+      async settings() {
+        const [prefs, allResources] = await Promise.all([settings(), resources()]);
+        return {...prefs, _sources: allResources.map(r => r.resource_name).filter(Boolean)};
+      },
+      async recentCounts(options = {}) {
+        const date = new Date(), rows = (await items()).map(recentRow);
+        const todayDays = Math.max((date - sch_dueDate(date, 0)) / 86400000, 0.0001);
+        return {ok: true,
+          today: chooseRecent(rows, {days: todayDays, excludeKnown: false}, date, rows.length).length,
+          unseen: chooseRecent(rows, {source: options.source, excludeKnown: false, newOnly: true}, date, rows.length).length,
+          selected: chooseRecent(rows, {...options, days: options.days || 7}, date, rows.length).length};
+      },
+      async cards(ids) { return {ok: true, cards: await cards((ids || []).slice(0, 1000))}; },
+      start: (options = {}) => open('smart', options),
+      recent: (options = {}) => open('recent', options),
+      submit,
+      undo,
+      stats,
+      async endSession(key, status = 'completed') {
+        const timestamp = now();
+        const current = await lookup('sessions', 'session_id', key);
+        if (current && current.status !== 'abandoned') {
+          await write([edit('sessions', key, {status, ended_at: timestamp, updated_at: timestamp})]);
+        }
+        return {ok: true};
+      },
+      setNote: (key, note, version) => patchExpression(key, {personal_note: String(note || '').slice(0, 4000)}, version),
+      setDifficulty: (key, value, version) => patchExpression(key, {difficulty_level: Math.max(0, Math.min(3, Number(value)))}, version),
+      removeExpression: key => patchExpression(key, {deleted_at: now()}),
+      async restoreExpression(key) {
+        const row = await lookup('expressions', 'expression_id', key);
+        if (!row) return {ok: false, error: 'not_found'};
+        if (row.deleted_at) await write([edit('expressions', key, {deleted_at: null, updated_at: now(),
+          row_version: Math.max(1, Number(row.row_version) - 1)}, row.row_version)]);
+        return {ok: true};
+      },
+      addExamples,
+      async deleteExample(key, exampleId) {
+        const row = await lookup('examples', 'example_id', exampleId);
+        if (!row || row.expression_id !== key) return {ok: false, error: 'not_found'};
+        await write([edit('examples', exampleId, {is_review_enabled: false, updated_at: now()})]);
+        return {ok: true};
+      },
+      async restoreExample(exampleId) {
+        const row = await lookup('examples', 'example_id', exampleId);
+        if (!row) return {ok: false, error: 'not_found'};
+        await write([edit('examples', exampleId, {is_review_enabled: true, updated_at: now()})]);
+        return {ok: true};
+      },
+      async deletedExamples() {
+        const [rows, expressions] = await Promise.all([
+          all(() => db.from('examples').select('*').eq('is_review_enabled', false), 'row_order'),
+          all(() => db.from('expressions').select('expression_id,expression_text'), 'row_order')
+        ]);
+        const names = new Map(expressions.map(x => [x.expression_id, x.expression_text]));
+        const hidden = rows.filter(x => x.example_en).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+        return {ok: true, total: hidden.length, items: hidden.slice(0, 40).map(x => ({...cardExample(x),
+          expressionId: x.expression_id, text: names.get(x.expression_id) || '', at: x.updated_at || ''}))};
+      },
+      async genExamples(key, expression, meaning) {
+        const result = await generate(expression, meaning);
+        return result.ok ? {...await addExamples(key, result.pairs), model: result.model} : result;
+      },
+      async replaceExample(key, exampleId, expression, meaning, avoid = []) {
+        const result = await generate(expression, meaning, avoid);
+        if (!result.ok) return result;
+        const pair = result.pairs[0];
+        if (!exampleId) {
+          const added = await addExamples(key, [pair]);
+          return added.examples.length ? {ok: true, example: added.examples[0], replaced: false}
+            : {ok: false, error: '저장하지 못했어요'};
+        }
+        const row = await lookup('examples', 'example_id', exampleId);
+        if (!row || row.expression_id !== key) return {ok: false, error: 'not_found'};
+        const en = text(pair.en, 300), ko = text(pair.ko, 300);
+        await write([edit('examples', exampleId, {example_en: en, translation_ko: ko, is_review_enabled: true, updated_at: now()})]);
+        return {ok: true, example: {id: exampleId, en, ko}, replaced: true, model: result.model};
+      },
+      async genMissing(limit = 5) {
+        const [summary, existing] = await Promise.all([items(), all(() => db.from('examples').select('expression_id,example_en'), 'row_order')]);
+        const have = new Set(existing.filter(x => x.example_en).map(x => x.expression_id));
+        const missing = summary.filter(x => x.lifecycle !== 'archived' && !have.has(x.id));
+        let done = 0;
+        for (const x of missing.slice(0, Math.min(8, Number(limit) || 5))) {
+          const result = await routes.genExamples(x.id, x.e.expression_text, x.e.meaning_ko);
+          if (!result.ok) return {...result, done, remaining: missing.length - done};
+          done++;
+        }
+        return {ok: true, done, remaining: missing.length - done};
+      },
+      async quickAdd(input) {
+        const value = text(input, 300);
+        if (!value) return {ok: false, error: '내용이 비어 있어요'};
+        const ai = await aiJson('Extract a useful ' + language + ' expression for a Korean learner. ' + readingRule + ' ' +
+          'Return only JSON with expression, meaning_ko, example_en, example_ko and optional note, type, pos and grammar_tags. Input: ' + JSON.stringify(value));
+        if (!ai.ok) return ai;
+        return {...await capture([Array.isArray(ai.value) ? ai.value[0] : ai.value], true), model: ai.model};
+      },
+      async linkSearch(query) {
+        const q = norm(query);
+        if (!q) return [];
+        return (await items()).map(x => {
+          const label = x.e.expression_text, t = norm(label), m = norm(x.e.meaning_ko);
+          return {id: x.id, text: label, meaning: x.e.meaning_ko || '', lg: x.e.link_group || '',
+            rank: t === q ? 0 : t.startsWith(q) ? 1 : t.includes(q) ? 2 : m.includes(q) ? 3 : -1};
+        }).filter(x => x.rank >= 0).sort((a, b) => a.rank - b.rank || a.text.length - b.text.length).slice(0, 15);
+      },
+      async linkGet(key) {
+        const source = await lookup('expressions', 'expression_id', key);
+        if (!source?.link_group || source.deleted_at) return {ok: true, group: '', cards: []};
+        const peers = await all(() => db.from('expressions').select('expression_id').is('deleted_at', null).eq('link_group', source.link_group), 'row_order');
+        return {ok: true, group: source.link_group, cards: await cards(peers.map(x => x.expression_id).filter(x => x !== key), null, true)};
+      },
+      linkAdd: linkChange,
+      linkRemove: key => linkChange(key, null, false),
+      async linkDiff(key, mode) {
+        const [original, linked] = await Promise.all([lookup('expressions', 'expression_id', key), routes.linkGet(key)]);
+        if (!original || !linked.cards.length) return {ok: true, text: ''};
+        const members = [{id: key, text: original.expression_text, meaning: original.meaning_ko}, ...linked.cards]
+          .sort((a, b) => a.id.localeCompare(b.id));
+        const signature = JSON.stringify(members.map(x => [x.id, x.text, x.meaning]));
+        const cached = diffCache.get(linked.group);
+        if (mode !== 'remake' && cached?.signature === signature) return {ok: true, text: cached.text, cached: true};
+        if (mode === 'peek') return {ok: true, text: ''};
+        const output = await sheetsCall('ask', ['연결된 ' + language + ' 표현들의 뜻, 뉘앙스, 쓰임 차이를 한국어로 간단히 설명하고 짧은 ' + language + ' 예문을 들어 주세요.\n' +
+          members.map(x => '- ' + x.text + ': ' + (x.meaning || '')).join('\n')]);
+        if (output?.ok) diffCache.set(linked.group, {signature, text: output.text});
+        return output;
+      },
+      async prof() {
+        const start = performance.now();
+        const data = await items();
+        const ms = Math.round(performance.now() - start);
+        return {ok: true, open: 0, total: ms, tables: {study_items: {ms, rows: data.length}}};
+      },
+      warm: () => ({ok: true}),
+      purgeDeleted: () => ({ok: true, purged: 0, purgedExpr: 0})
+    };
+
+    return function (name, args) {
+      if (['ask', 'kanjiInfo', 'tts'].includes(name)) return sheetsCall(name, args);
+      if (!Object.hasOwn(routes, name)) throw new Error('지원하지 않는 보카 요청');
+      return routes[name](...args);
+    };
+  };
+})();
