@@ -1679,7 +1679,7 @@ function vdWord(s,t){if(!s||!s.w)return;var k=-1;for(var j=s.w.length-1;j>=0;j--
   if(p!==VD.wp||g!==VD.wg){[].forEach.call(document.querySelectorAll('#vdTr span.ph'),function(e){e.classList.remove('ph')});if(g>=0)[].forEach.call(p.querySelectorAll('span[data-g="'+g+'"]'),function(e){e.classList.add('ph')})}
   var o=document.querySelector('#vdTr span.now');if(o)o.classList.remove('now');var e=k>=0&&p.querySelector('span[data-k="'+k+'"]');if(e)e.classList.add('now');VD.wp=p;VD.wk=k;VD.wg=g}
 function vdMark(i){var T=$('vdTr');if(!T)return;var o=T.querySelector('p.on');if(o)o.classList.remove('on');VD.cur=i;var p=T.querySelector('p[data-i="'+i+'"]');if(!p)return;p.classList.add('on');
-  if(Date.now()-VD.manual<6000){vdNowPill(true);return}vdNowPill(false);vdFollow(p)}
+  /* 글자를 고른 동안은 안 따라감(스크롤하면 담기 막대가 지워짐) */if((window.TS&&TS.text)||Date.now()-VD.manual<6000){vdNowPill(true);return}vdNowPill(false);vdFollow(p)}
 function vdFollow(p){var box=$('vdBox'),ctl=$('vdCtl');if(!box||!ctl)return;var top=box.getBoundingClientRect().bottom,bot=ctl.getBoundingClientRect().top,r=p.getBoundingClientRect();
   var want=top+(bot-top)*0.38;if(Math.abs(r.top-want)<8)return;window.scrollBy({top:r.top-want,behavior:'smooth'})}
 function vdNowPill(show){var n=$('vdNow');if(!show){if(n)n.remove();return}if(n)return;document.body.insertAdjacentHTML('beforeend','<button id="vdNow" class="small tint">↓ 지금 문장</button>');
