@@ -319,10 +319,43 @@
         : {ok: false, error: '결과가 비어 있어요'};
     }
 
-    async function capture(entries, quick = false, frequencyChanges = []) {
+    const videoRule = 'Write expression and example_en as plain Japanese without any readings or brackets. ';
+    const plainJa = v => String(v || '').replace(/[\[(（][ぁ-んァ-ヶー]+[\])）]/g, '').trim();
+    const videoEntry = raw => {
+      const expression = text(plainJa(raw?.expression), 200), meaning_ko = text(plainJa(raw?.meaning_ko), 200);
+      if (!expression || !meaning_ko || !/[぀-ヿ㐀-鿿]/.test(expression)) return null;
+      return {expression, meaning_ko, example_en: text(plainJa(raw.example_en), 200), example_ko: text(plainJa(raw.example_ko), 300)};
+    };
+    // 후리가나: 한자 묶음마다 읽기만 AI 에게 받아 제자리에 끼운다(모양·자리가 틀릴 수 없게). 못 받으면 한자만.
+    const kanjiRun = /[一-鿿々〆ヶ]+/g;
+    async function furigana(entries) {
+      const slots = entries.flatMap(x => ['expression', 'example_en'].map(f => ({x, f, runs: x[f].match(kanjiRun) || []}))).filter(s => s.runs.length);
+      if (!slots.length) return entries;
+      const ai = await aiJson('For each numbered Japanese text, give the hiragana reading of each listed kanji run exactly as read in that text, without okurigana. ' +
+        'Example: {"k":0,"text":"申し出る","runs":["申","出"]} -> {"k":0,"r":["もう","で"]}. "r" must have the same length as "runs". Return ONLY a JSON array of {"k","r"}.\n' +
+        JSON.stringify(slots.map((s, k) => ({k, text: s.x[s.f], runs: s.runs}))), 'gpt-4.1-mini').catch(() => ({ok: false}));
+      const got = new Map((ai.ok && Array.isArray(ai.value) ? ai.value : []).filter(Boolean).map(d => [Number(d.k), d.r]));
+      slots.forEach((s, k) => {
+        const r = got.get(k);
+        if (!Array.isArray(r) || r.length !== s.runs.length || !r.every(v => /^[ぁ-んァ-ヶー]+$/.test(String(v)))) return;
+        let i = 0;
+        s.x[s.f] = s.x[s.f].replace(kanjiRun, run => run + '[' + r[i++] + ']');
+      });
+      return entries;
+    }
+    // 서버 ask 는 질문 3000자까지 → 나눠서 동시에
+    async function furiganaAll(entries) {
+      const parts = [];
+      for (let i = 0; i < entries.length; i += 7) parts.push(furigana(entries.slice(i, i + 7)));
+      await Promise.all(parts);
+      return entries;
+    }
+
+    async function capture(entries, quick = false, frequencyChanges = [], video = null) {
       const [summary, allResources, prefs] = await Promise.all([items(), resources(), settings()]);
       const timestamp = now(), changes = [], ids = [];
-      const source = quick ? '당근띠' : frequencySource;
+      const title = video ? text(video.title || 'YouTube', 120) : '';
+      const source = quick ? '당근띠' : video ? title + ' · ' + day(new Date(timestamp)) : frequencySource;
       let resource = allResources.find(r => r.resource_name === source);
       const known = new Map(summary.map(x => [norm(x.e.normalized_text || x.e.expression_text), x.id]));
       let skipped = 0;
@@ -341,8 +374,8 @@
         }
         if (!resource) {
           resource = {resource_id: quick ? 'res_me' : id('res'), resource_name: source,
-            resource_type: quick ? 'self' : 'frequency',
-            ...(schema === 'ja' && !quick ? {creator: 'Jiten.moe', canonical_url: 'https://jiten.moe/frequency-dictionaries'} : {}),
+            resource_type: quick ? 'self' : video ? 'YouTube' : 'frequency',
+            ...(video ? {canonical_url: text(video.url, 300)} : schema === 'ja' && !quick ? {creator: 'Jiten.moe', canonical_url: 'https://jiten.moe/frequency-dictionaries'} : {}),
             note: quick ? '직접 추가' : '', created_at: timestamp, updated_at: timestamp, row_version: 1};
           changes.push(insert('resources', resource));
         }
@@ -350,14 +383,14 @@
         known.set(normalized, expression_id);
         ids.push(expression_id);
         changes.push(insert('expressions', {expression_id, expression_text: expression, meaning_ko: meaning,
-          normalized_text: normalized, usage_note: quick ? text(entry.note, 200) : (entry.hsk ? 'HSK ' + entry.hsk + ' · ' : '') + 'rank ' + (entry.rank || ''),
+          normalized_text: normalized, usage_note: quick || video ? text(entry.note, 200) : (entry.hsk ? 'HSK ' + entry.hsk + ' · ' : '') + 'rank ' + (entry.rank || ''),
           ...languageMetadata(entry), lifecycle_state: 'unseen',
           difficulty_level: 0, created_at: timestamp, updated_at: timestamp, row_version: 1}));
         const {lifecycle_state, ...initial} = sch_initial();
         changes.push(insert('review_state', {...initial, expression_id, updated_at: timestamp, row_version: 1,
           algorithm_version: prefs.scheduler_algorithm || 'ladder_v1_test'}));
         changes.push(insert('occurrences', {occurrence_id: id('occ'), expression_id, resource_id: resource.resource_id,
-          created_at: timestamp}));
+          ...(video ? {episode_title: title, original_context: en, source_url: text(video.url, 300)} : {}), created_at: timestamp}));
         if (en && ko) changes.push(insert('examples', exampleRow(expression_id, en, ko, timestamp)));
       }
       await write([...changes, ...frequencyChanges]);
@@ -691,6 +724,33 @@
         return {ok: true, done, remaining: missing.length - done};
       },
       async pinyinFix(list) { return pyFix(Array.isArray(list) ? list.slice(0, 80) : []); },
+      /* 영상보기(일어): 자막에서 단어 추천 · 고른 글 뜻 · 영상 출처로 저장 */
+      async vidWords(lines) {
+        const body = (Array.isArray(lines) ? lines : []).map(x => Number(x[0]) + ': ' + text(x[1], 300)).join('\n');
+        if (!body) return {ok: true, items: []};
+        const [ai, summary] = await Promise.all([aiJson('From these numbered Japanese video caption lines, pick the expressions a Korean learner (about JLPT N2) may not know: less common words, compound verbs, idioms, slang, casual spoken phrases, useful collocations. ' +
+          'Skip very basic words, names, fillers and plain literal combinations. Do not force picks; return [] if none. ' + videoRule +
+          'Return ONLY a JSON array of {"line":number,"expression":"dictionary form","meaning_ko":"short Korean meaning in this context","example_en":"the real caption sentence containing it, cleaned up, max 60 characters","example_ko":"natural Korean translation"}.\n\n' + body, 'gpt-4.1-mini'), items()]);
+        if (!ai.ok) return ai;
+        const seen = new Set(summary.map(x => norm(x.e.normalized_text || x.e.expression_text)));
+        const found = [];
+        for (const raw of Array.isArray(ai.value) ? ai.value : []) {
+          const entry = videoEntry(raw), key = entry && norm(entry.expression);
+          if (!entry || seen.has(key)) continue;
+          seen.add(key);
+          found.push({...entry, key, line: Number(raw.line)});
+        }
+        return {ok: true, items: await furiganaAll(found)};
+      },
+      async vidPick(picked, line) {
+        const ai = await aiJson('A Korean learner of Japanese picked ' + JSON.stringify(text(picked, 200)) + ' from this video caption: ' + JSON.stringify(text(line || picked, 300)) + '. ' +
+          'Give the dictionary form of the expression they picked, its short Korean meaning in this context, the caption sentence cleaned up, and a natural Korean translation of it. ' + videoRule +
+          'Return ONLY JSON {"expression":"...","meaning_ko":"...","example_en":"the Japanese sentence","example_ko":"..."}', 'gpt-4.1-mini');
+        if (!ai.ok) return ai;
+        const entry = videoEntry(Array.isArray(ai.value) ? ai.value[0] : ai.value);
+        return entry ? {ok: true, item: (await furigana([entry]))[0]} : {ok: false, error: '뜻을 찾지 못했어요'};
+      },
+      ytSave: (selected, meta = {}) => capture(selected || [], false, [], meta || {}),
       async quickAdd(input) {
         const value = text(input, 300);
         if (!value) return {ok: false, error: '내용이 비어 있어요'};
