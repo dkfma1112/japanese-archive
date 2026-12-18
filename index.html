@@ -83,6 +83,33 @@
   button.small{min-height:36px;padding:0 12px;font-size:.88rem}
   .spk{padding:4px 8px;line-height:0;vertical-align:middle}
   button.spk{color:var(--brand)}
+  /* 영상 버튼: 그 줄 맨 오른쪽(난이도 점 끝과 같은 선) */
+  div:has(> button[data-scene]){display:flex;align-items:center;flex-wrap:wrap}
+  div:has(> button[data-scene]) > .spk:not([data-scene]){margin-left:4px}
+  button.spk[data-scene]{margin-left:auto;margin-right:-8px}
+  .row > button.spk[data-scene]{margin-left:0;margin-right:0}
+  #scene{position:fixed;left:0;right:0;bottom:0;z-index:60;background:var(--bg);border-top:1px solid var(--line);box-shadow:0 -8px 24px rgba(0,0,0,.12);border-radius:16px 16px 0 0;padding:10px 12px calc(28px + env(safe-area-inset-bottom));max-height:82vh;max-height:82dvh;display:flex;flex-direction:column}
+  #scBox{flex:1 1 auto;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch}
+  #scene .sh{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+  #scene .sh b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #scene .sh .n{font-size:.8rem;color:var(--muted)}
+  #scene .ctl{display:flex;gap:6px;margin-top:14px;flex:0 0 auto}
+  #scene .sh{flex:0 0 auto}
+  #scene .ctl button{flex:1;padding:0 4px;white-space:nowrap}
+  #scene .ctl #scRe{flex:0 0 48px;font-size:1.2rem;line-height:1}#scene .ctl #scPlay{flex:0 0 64px}
+  #scene .ctl .pair{flex:1;display:flex;min-width:0}
+  #scene .ctl .pair button{flex:1;min-width:0}
+  #scene .ctl .pair #scPS{border-radius:10px 0 0 10px;border-right-width:0}
+  #scene .ctl .pair #scNS{border-radius:0 10px 10px 0;border-left:1px solid var(--line)}
+  #scene .nav{display:flex;align-items:center;gap:0}
+  #scene .nav button{padding:0 9px;font-size:1.25rem;line-height:1}
+  #scene .msg{padding:24px 8px;text-align:center;color:var(--muted)}
+  #scene .cap{min-height:2.8em;padding:12px 6px 4px;font-size:1.05rem;line-height:1.55;text-align:center;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;cursor:pointer}
+  #scene .cap .w{border-radius:4px;padding:1px 1px}
+  #scene .cap .w.hit{color:var(--brand);font-weight:700}
+  #scene .by{font-size:.68rem;color:var(--muted);text-align:right;margin-top:2px}
+  #scene .by a{color:inherit}
+  body.scene-open main{padding-bottom:60vh}
   .judge{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:18px}
   .judge button{min-height:56px;font-weight:700}
   .judge .sel{box-shadow:0 0 0 3px #00000022;font-weight:800}
@@ -333,6 +360,8 @@ function hint(t){var r=jaRead(t);return r.charAt(0)+r.slice(1).replace(/./g,'＿
 document.addEventListener('DOMContentLoaded',function(){var e=$('toast');if(e)e.addEventListener('click',function(){e.classList.remove('show')})});
 /* ===== speech ===== */
 var ICO_SPK='<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>';
+var ICO_SCN='<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6.5" width="13" height="11" rx="2.2"/><path d="M15.5 10.6l5-2.9v8.6l-5-2.9"/></svg>';
+function scnBtn(t){return window.SCENE_ON?'<button class="small ghost spk" data-scene="'+encodeURIComponent(t)+'" title="이 단어가 나오는 영상 장면" aria-label="영상 장면">'+ICO_SCN+'</button>':''}
 function spkBtns(id){return '<button class="small ghost spk" id="'+id+'" title="듣기" aria-label="듣기">'+ICO_SPK+'</button>'}
 function exSpk(t){return ' <button class="small ghost spk" data-sayd="'+encodeURIComponent(jaBase(t))+'" title="듣기" aria-label="예문 듣기">'+ICO_SPK+'</button>'}
 document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-sayd]');if(!b)return;e.stopPropagation();e.preventDefault();speak(decodeURIComponent(b.getAttribute('data-sayd')))},true);
@@ -826,7 +855,7 @@ function itemHidden(c,i){
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+dots(c)+'</div>'
     +'<div style="font-size:1.1rem;font-weight:600;margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
     +(S.hide&&ex&&ex.ko?'<div class="ex" style="margin-top:8px"><div class="ko" style="margin:0">'+esc(ex.ko)+'</div></div>':'')
-    +'<div class="row" style="margin-top:10px;justify-content:flex-end">'+exSpk(c.text)+'<button class="small" data-peek="'+i+'">일본어 보기</button></div>';
+    +'<div class="row" style="margin-top:10px;justify-content:flex-end">'+exSpk(c.text)+scnBtn(c.text)+'<button class="small" data-peek="'+i+'">일본어 보기</button></div>';
 }
 function lkP(t){return String(t||'').replace(/\[[^\]]*\]/g,'')}
 /* ---- linking: bottom sheet with the full cards of the words in one pool ---- */
@@ -979,7 +1008,7 @@ function itemInner(c,i){
   if(isHid(c))return itemHidden(c,i);
   var ex=c.example,ctx=c.occurrences.filter(function(o){return o.context&&o.context!==c.text})[0];
   return '<div class="tags">'+(c.held?'<span class="tag" style="background:var(--unsure-bg);color:var(--unsure)">보류</span>':'')+(c.isNew?'<span class="tag">새 표현</span>':'')+srcLbl(c)+dots(c)+'</div>'
-    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span>'+exSpk(c.text)+'</div>'
+    +'<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'" style="font-size:1.3rem">'+escK(c.text)+'</span>'+exSpk(c.text)+scnBtn(c.text)+'</div>'
     +'<div style="margin-top:2px">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>'
     +(c.usage&&!rankOf(c)?'<div class="sub">'+esc(c.usage)+'</div>':'')
     +(ex&&ex.en?'<div class="ex" style="margin-top:8px"'+exOpen(c)+'><div class="en">'+escK(ex.en)+exSpk(ex.en)+mainDel(c)+(ex.ko?'':chev(c))+'</div>'+(ex.ko?'<div class="ko">'+esc(ex.ko)+chev(c)+'</div>':'')+'</div>'+ex2Html(c)+moreList(c):emptySlot(0,c)+ex2Html(c)+hidBox(c))
@@ -1121,16 +1150,16 @@ function renderCard(){
   var html='<div class="card"><div class="tags">'+(c.isNew&&!S.seen[c.id]?'<span class="tag">새 표현</span>':'')+(c.retried?'<span class="tag">다시 보기</span>':'')+srcLbl(c)+dots(c)+'</div>';
   var dr=c.dir||1;
   if(!S.revealed&&dr!==1){
-    html+='<div class="expr">'+escK(dr===2?jaRead(c.text):jaBase(c.text))+'</div><div class="sub">'+(dr===2?'히라가나 → 한자와 뜻':'한자 → 읽기와 뜻')+'</div>';
+    html+='<div class="expr">'+escK(dr===2?jaRead(c.text):jaBase(c.text))+scnBtn(c.text)+'</div><div class="sub">'+(dr===2?'히라가나 → 한자와 뜻':'한자 → 읽기와 뜻')+'</div>';
     if(S.hintUsed)html+='<div class="hint">'+esc(c.meaning||'')+'</div>';
   }else{
-    html+='<div class="meaning">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+'</div>';
+    html+='<div class="meaning">'+(c.meaning?esc(c.meaning):'<span class="sub">(뜻이 비어 있어요)</span>')+(S.revealed?'':' '+scnBtn(c.text))+'</div>';
     if(ex&&ex.ko)html+='<div class="ex"'+(S.revealed?exOpen(c):'')+'><div class="ko">'+esc(ex.ko)+(S.revealed?chev(c):'')+'</div></div>';
     if(S.hintUsed&&!S.revealed)html+='<div class="hint">'+esc(hint(c.text))+'</div>';
   }
   if(S.revealed){
     html+='<hr style="border:none;border-top:1px solid var(--line);margin:16px 0">';
-    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+escK(c.text)+'</span>'+exSpk(c.text)+'</div>';
+    html+='<div><span class="expr'+(c.difficulty>0?' d'+c.difficulty:'')+'">'+escK(c.text)+'</span>'+exSpk(c.text)+scnBtn(c.text)+'</div>';
     if(hasKanji(c.text))html+='<div class="sub">'+esc(jaRead(c.text))+'</div>';
     if(ex&&ex.en)html+='<div class="ex"'+exOpen(c)+'><div class="en">'+escK(ex.en)+' '+spkBtns('spk2')+''+mainDel(c)+(ex.ko?'':chev(c))+'</div></div>'+ex2Html(c)+moreList(c);
     if(!ex||!ex.en)html+=emptySlot(0,c)+ex2Html(c)+hidBox(c);
@@ -1339,6 +1368,189 @@ $('btnAdd').onclick=function(){$('qaCard').classList.contains('hidden')?openAdd(
       }).catch(function(e){busy=false;go.disabled=false;out.innerHTML='<p class="sub">'+esc(e&&e.message||e)+'</p>'});}
     go.onclick=run;inp.onkeydown=function(e){if(e.key==='Enter')run()};
     if(location.hash==='#add')openAdd();})();
+</script>
+<script>var TS_LANG='ja',SC_LANG='japanese';</script>
+<script>
+/* 글 고르기 (캘린더 '일기' 고르기와 같은 손맛, 읽기 전용판, 12/18 — 개인캘린더 앱/assets/diary.js '일기 글 고르기' 를 옮김):
+   두 번 톡=단어, 세 번 톡=문장(.?!… 기준), 꾹(0.36초)=단어 → 누른 채 끌면 단어 단위로 늘림(다음 단어 절반을 넘어야 붙음),
+   고른 곳을 다시 꾹=이어서(첫/끝 단어를 잡으면 반대쪽 끝이 기준). 바깥을 톡하면 스르륵 꺼짐. 고르면 아래에 '복사' 줄.
+   칠은 글 위에 겹친 반투명 상자(번지듯 나타나고, 늘릴 땐 미끄러지고, 다시 잡으면 진해지며 부풂).
+   터치 기기에서는 안드로이드 기본 선택·사전 팝업을 끔(user-select:none, 입력칸 제외). 고른 글: TS.text, 바뀔 때 'textpick' 이벤트.
+   자막(#scCap)은 꾹 없이 바로 눌러 끌어도 고름. 되돌리려면 이 script 통째로 지우면 됨. */
+var TS={range:null,text:'',blk:null};
+(function(){
+  if(!('ontouchstart' in window)||!document.caretRangeFromPoint)return;
+  document.head.insertAdjacentHTML('beforeend','<style>@media (pointer:coarse){body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}input,textarea,[contenteditable="true"],[contenteditable=""]{-webkit-user-select:text;user-select:text}}'+
+    '.tsm{position:absolute;inset:0;pointer-events:none;z-index:2}.tsm i{position:absolute;background:rgba(64,128,255,.26);border-radius:6px}.tsm.live i{transition:left .13s ease-out,width .13s ease-out,top .13s ease-out}.tsm.grab i{background:rgba(64,128,255,.4)}'+
+    '#tsbar,.tsbye{position:fixed;z-index:90;display:flex;background:#2b2d33;color:#fff;border-radius:22px;padding:3px 6px;box-shadow:0 8px 24px rgba(0,0,0,.28)}#tsbar button,.tsbye button{background:none;border:0;color:#fff;font-size:13.5px;padding:9px 14px;min-height:0;white-space:nowrap}</style>');
+  var SKIP='button,a,input,textarea,select,label,kbd,svg,rt,rp,[contenteditable],.dots,header,#tsbar';
+  var calm=function(){return !document.body.animate||matchMedia('(prefers-reduced-motion:reduce)').matches};
+  var buzz=function(ms){try{navigator.vibrate&&navigator.vibrate(ms)}catch(e){}};
+  function blockOf(n){var e=n.nodeType===3?n.parentElement:n;while(e&&e!==document.body){var d=getComputedStyle(e).display;if(d!=='inline'&&d!=='inline-block'&&d!=='contents')return e;e=e.parentElement}return null}
+  function flat(b){var v='',seg=[],w=document.createTreeWalker(b,NodeFilter.SHOW_TEXT,{acceptNode:function(n){return n.parentElement.closest(SKIP+',.tsm')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}}),n;while((n=w.nextNode())){seg.push({n:n,a:v.length,len:n.length});v+=n.data}return {v:v,seg:seg}}
+  function pos(F,i,end){var last=null;for(var k=0;k<F.seg.length;k++){var x=F.seg[k];if(end?(i>x.a&&i<=x.a+x.len):(i>=x.a&&i<x.a+x.len))return [x.n,i-x.a];if(x.a<=i)last=x}return last?[last.n,Math.min(last.len,Math.max(0,i-last.a))]:null}
+  function rangeOf(F,a,z){var p=pos(F,a),q=pos(F,z,true);if(!p||!q)return null;var r=document.createRange();r.setStart(p[0],p[1]);r.setEnd(q[0],q[1]);return r}
+  /* 손가락 자리 글자: {b:블록, F:글, ci:글자 위치, on:글자 위인가} */
+  function hit(x,y,onlyB){var r=document.caretRangeFromPoint(x,y);if(!r||r.startContainer.nodeType!==3)return null;var n=r.startContainer;if(n.parentElement.closest(SKIP+',.tsm'))return null;
+    var b=blockOf(n);if(!b||(onlyB&&b!==onlyB))return null;var F=onlyB&&cur.F?cur.F:flat(b),sg=null;for(var k=0;k<F.seg.length;k++)if(F.seg[k].n===n){sg=F.seg[k];break}if(!sg)return null;
+    var i=sg.a+r.startOffset,c=document.createRange();
+    for(var j=0;j<2;j++){var q=i-j;if(q<0||q>=F.v.length||/\s/.test(F.v[q]))continue;var a=pos(F,q),z=pos(F,q+1,true);c.setStart(a[0],a[1]);c.setEnd(z[0],z[1]);var bb=c.getBoundingClientRect();
+      if(bb.height&&x>=bb.left-12&&x<=bb.right+12&&y>=bb.top-8&&y<=bb.bottom+8)return {b:b,F:F,ci:q,on:true}}
+    return {b:b,F:F,ci:Math.min(Math.max(0,i),F.v.length-1),on:false}}
+  var P=/[.,!?;:"“”‘’()\[\]…·、。，！？：；「」『』（）]/,CJK=/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;
+  var SEG=window.Intl&&Intl.Segmenter?new Intl.Segmenter(window.TS_LANG||undefined,{granularity:'word'}):null;
+  /* 띄어쓰기 없는 일본어·중국어는 브라우저 단어 나누기로 한 단어 */
+  function word(v,i){if(SEG&&CJK.test(v[i]||'')){var it=SEG.segment(v)[Symbol.iterator](),x;while(!(x=it.next()).done){var g=x.value;if(i>=g.index&&i<g.index+g.segment.length)return P.test(g.segment)?null:[g.index,g.index+g.segment.length]}return null}var a=i,z=i;if(/\s/.test(v[a]||' ')&&a>0&&!/\s/.test(v[a-1]))a=z=a-1;while(a>0&&!/\s/.test(v[a-1]))a--;while(z<v.length&&!/\s/.test(v[z]))z++;while(a<z-1&&P.test(v[a]))a++;while(z>a+1&&P.test(v[z-1]))z--;return z>a?[a,z]:null}
+  function sentence(v,ci){var stop=function(k){return /[。？！]/.test(v[k]||'')||/[.?!…]/.test(v[k]||'')&&(k+1>=v.length||/[\s.?!…"”’)」』]/.test(v[k+1]))};var a=ci,z=ci;
+    while(a>0&&v[a-1]!=='\n'&&!stop(a-1))a--;while(a<v.length&&/\s/.test(v[a]))a++;while(z<v.length&&v[z]!=='\n'&&!stop(z))z++;while(z<v.length&&stop(z))z++;return z>a?[a,z]:null}
+  /* 문턱: 다음 단어의 절반을 넘어야 붙고, 줄일 땐 조금 더 돌아가야 떨어짐 (diary.js snapSel) */
+  function snapSel(v,anchor,sel,w,x,y,rect){var fwd=w[0]>=anchor[1],back=w[1]<=anchor[0];if(!fwd&&!back)return [Math.min(anchor[0],w[0]),Math.max(anchor[1],w[1])];
+    var r=rect(w),inside=r&&y>=r.top-4&&y<=r.bottom+4,has,k;
+    if(fwd){has=sel&&sel[1]>=w[1];var end=w[1];if(inside&&x<r.left+r.width*(has?.3:.5)){k=w[0];while(k>0&&/\s/.test(v[k-1]))k--;end=Math.max(anchor[1],k)}return [anchor[0],end]}
+    has=sel&&sel[0]<=w[0];var start=w[0];if(inside&&x>r.left+r.width*(has?.7:.5)){k=w[1];while(k<v.length&&/\s/.test(v[k]))k++;start=Math.min(anchor[0],k)}return [start,anchor[1]]}
+  function grabAnchor(sel,w,first,last){if(!w||!first||!last||first[0]===last[0])return w&&first&&last&&first[0]===last[0]?first:[sel[0],sel[1]];if(w[0]<=first[0])return last;if(w[0]>=last[0])return first;return [sel[0],sel[1]]}
+  /* 지금 고른 것 */
+  var cur={b:null,F:null,sel:null,marks:null},bar=null;
+  function layer(b){if(cur.marks&&cur.marks.parentNode===b)return cur.marks;if(getComputedStyle(b).position==='static')b.style.position='relative';var m=document.createElement('div');m.className='tsm';b.appendChild(m);return m}
+  function lines(r,o){var out=[];[].forEach.call(r.getClientRects(),function(c){if(c.width<1)return;var L=out.find(function(x){return Math.abs(x.top-c.top)<3&&Math.abs(x.bottom-c.bottom)<3});
+      if(L){L.left=Math.min(L.left,c.left);L.right=Math.max(L.right,c.right)}else out.push({left:c.left,right:c.right,top:c.top,bottom:c.bottom})});return out}
+  function paint(){var b=cur.b,m=cur.marks;if(!cur.sel||!b||!m)return;var r=rangeOf(cur.F,cur.sel[0],cur.sel[1]);if(!r)return;var o=b.getBoundingClientRect(),first=!m.children.length,ls=lines(r,o);
+    ls.forEach(function(c,i){var css='left:'+(c.left-o.left-1+b.scrollLeft)+'px;top:'+(c.top-o.top+b.scrollTop)+'px;width:'+(c.right-c.left+2)+'px;height:'+(c.bottom-c.top)+'px',el=m.children[i];
+      if(el){el.style.cssText=css;return}el=document.createElement('i');el.style.cssText=css+';transform-origin:'+(first?'center':'left')+' center';m.appendChild(el);
+      if(!calm())el.animate([{transform:'scaleX(.2)',opacity:0},{transform:'none',opacity:1}],{duration:160,easing:'cubic-bezier(.2,.8,.3,1)'})});
+    while(m.children.length>ls.length)m.lastChild.remove();
+    requestAnimationFrame(function(){m.classList.add('live')});
+    TS.range=r;TS.blk=b;TS.text=cur.F.v.slice(cur.sel[0],cur.sel[1]).replace(/\s+/g,' ').trim();document.dispatchEvent(new CustomEvent('textpick',{detail:{text:TS.text,block:b}}))}
+  function fadeMarks(){var m=cur.marks;cur.marks=null;if(!m)return;if(calm()||!m.children.length){m.remove();return}m.animate([{opacity:1},{opacity:0}],{duration:180,easing:'ease-out',fill:'forwards'});setTimeout(function(){m.remove()},200)}
+  function fadeBar(){if(!bar)return;var old=bar;bar=null;old.removeAttribute('id');old.style.pointerEvents='none';if(calm()){old.remove();return}old.className='tsbye';
+    old.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(8px) scale(.9)'}],{duration:150,easing:'ease-in',fill:'forwards'});setTimeout(function(){old.remove()},170)}
+  function start(H,r){if(cur.b!==H.b||!cur.marks){fadeMarks();cur.b=H.b;cur.F=H.F;cur.marks=layer(H.b)}else cur.F=H.F;cur.sel=r;paint()}
+  window.tsClear=function(){var had=!!cur.sel;cur.sel=null;fadeMarks();fadeBar();cur.b=null;cur.F=null;if(had){TS.range=null;TS.text='';TS.blk=null;document.dispatchEvent(new CustomEvent('textpick',{detail:{text:''}}))}return had};
+  function showBar(){if(bar)bar.remove();if(!cur.sel||!cur.marks)return;bar=document.createElement('div');bar.id='tsbar';
+    var x=document.createElement('button');x.type='button';x.textContent='복사';x.onpointerdown=function(e){e.preventDefault()};
+    x.onclick=function(){var t=TS.text;try{navigator.clipboard.writeText(t)}catch(e){}tsClear();if(typeof toast==='function')try{toast('복사했어요')}catch(e){}};bar.appendChild(x);
+    document.body.appendChild(bar);
+    if(!calm()){bar.animate([{opacity:0,transform:'translateY(12px) scale(.94)'},{opacity:1,transform:'none'}],{duration:220,easing:'cubic-bezier(.25,1.5,.5,1)'});
+      [].forEach.call(bar.children,function(c,i){c.animate([{opacity:0,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:160,delay:40+i*30,easing:'ease-out',fill:'backwards'})})}
+    var rs=[].map.call(cur.marks.children,function(m){return m.getBoundingClientRect()});if(!rs.length)return;
+    var top=Math.min.apply(null,rs.map(function(r){return r.top})),bot=Math.max.apply(null,rs.map(function(r){return r.bottom})),vh=(window.visualViewport&&visualViewport.height)||innerHeight;
+    var y=bot+34;if(y+bar.offsetHeight>vh-8)y=Math.max(8,top-bar.offsetHeight-12);bar.style.top=y+'px';bar.style.left=Math.max(8,(innerWidth-bar.offsetWidth)/2)+'px'}
+  function grabFx(){var m=cur.marks;if(!m)return;m.classList.add('grab');if(!calm())[].forEach.call(m.children,function(el){el.animate([{transform:'none'},{transform:'scaleY(1.28)',offset:.45},{transform:'none'}],{duration:230,easing:'ease-out'})})}
+  var st=null,timer=0,held=false,anchor=null,taps=0,tapT=0,tapX=0,tapY=0;
+  function hold(){var H=hit(st.x,st.y);if(!H)return;var w=H.on?word(H.F.v,H.ci):null,sel=cur.sel&&cur.b===H.b?cur.sel:null;
+    if(sel&&H.on&&H.ci>=sel[0]&&H.ci<sel[1]){held=true;cur.F=H.F;anchor=grabAnchor(sel,w,word(H.F.v,sel[0]),word(H.F.v,sel[1]-1));grabFx();buzz(8)}
+    else if(w){held=true;fadeBar();anchor=w;if(cur.b===H.b&&cur.marks){fadeMarks()}cur.b=null;start(H,w);buzz(8)}
+    if(held&&bar){bar.remove();bar=null}}
+  document.addEventListener('touchstart',function(e){clearTimeout(timer);st=null;held=false;if(e.touches.length>1)return;var t=e.target;if(!t.closest||t.closest(SKIP))return;
+    var p=e.touches[0];st={x:p.clientX,y:p.clientY,moved:false,cap:!!t.closest('#scCap')};
+    if(st.cap){hold();if(held)e.preventDefault()}else timer=setTimeout(hold,360)},{passive:false});
+  document.addEventListener('touchmove',function(e){if(!st)return;var p=e.touches[0],far=Math.hypot(p.clientX-st.x,p.clientY-st.y)>8;
+    if(held&&anchor){e.preventDefault();if(far)st.moved=true;var H=hit(p.clientX,p.clientY,cur.b);if(!H)return;var w=word(H.F.v,H.ci);if(!w)return;
+      var n=snapSel(H.F.v,anchor,cur.sel,w,p.clientX,p.clientY,function(q){var r=rangeOf(H.F,q[0],q[1]);return r&&r.getClientRects()[0]});
+      if(!cur.sel||n[0]!==cur.sel[0]||n[1]!==cur.sel[1]){cur.sel=n;paint()}return}
+    if(far){st.moved=true;clearTimeout(timer)}},{passive:false});
+  document.addEventListener('touchend',function(e){clearTimeout(timer);if(cur.marks)cur.marks.classList.remove('grab');if(!st)return;var s0=st;st=null;
+    if(held&&(!s0.cap||s0.moved)){held=false;e.preventDefault();showBar();return}held=false;if(s0.moved)return;
+    var p=e.changedTouches[0],now=performance.now();taps=(now-tapT<330&&Math.hypot(p.clientX-tapX,p.clientY-tapY)<28)?taps+1:1;tapT=now;tapX=p.clientX;tapY=p.clientY;
+    if(s0.cap&&taps===1){e.preventDefault();showBar();return}
+    var H=hit(p.clientX,p.clientY);
+    if(taps>1&&H&&H.on){var r=taps===2?word(H.F.v,H.ci):sentence(H.F.v,H.ci);if(r){if(taps===2){fadeBar();fadeMarks();cur.b=null}anchor=r;start(H,r);buzz(10);showBar();e.preventDefault()}return}
+    if(cur.sel){if(H&&H.on&&H.b===cur.b&&H.ci>=cur.sel[0]&&H.ci<cur.sel[1]){showBar();return}tsClear()}},{passive:false});
+  document.addEventListener('touchcancel',function(){clearTimeout(timer);st=null;held=false;if(cur.marks)cur.marks.classList.remove('grab')});
+  window.addEventListener('scroll',function(){if(bar&&!held){bar.remove();bar=null}},{passive:true});
+  /* 고른 글이 화면에서 사라지면(카드 넘김 등) 정리 */
+  new MutationObserver(function(){if(cur.b&&!cur.b.isConnected){cur.marks=null;tsClear()}}).observe(document.body,{childList:true,subtree:true});
+})();
+</script>
+<script>
+/* 🎬 단어 장면 (시험판): 그 단어를 말하는 유튜브 장면을 앱 안에서 재생. YouGlish 위젯 사용(비상업 학습용 무료).
+   갤럭시(안드로이드)에서만 보임. PC에서 시험하려면 주소 뒤에 ?video=1 (끄기 ?video=0)
+   문장 단위 이동: 위젯이 문장(자막)이 바뀔 때마다 그 문장 번호(id, 차례대로 1씩 증가)와 영상 시각(current_time)을 알려줌.
+   위젯엔 '몇 초로 가기'가 없고 '몇 초 앞뒤로(move)'만 있어서, 재생 시간을 직접 세어 지금 위치를 추정하고 그 차이만큼 move 함. */
+(function(){var q=new URLSearchParams(location.search).get('video');if(q==='1')localStorage.setItem('ea_video','1');if(q==='0')localStorage.removeItem('ea_video')})();
+var SCENE_ON=/Android/i.test(navigator.userAgent)||localStorage.getItem('ea_video')==='1';
+var SC={w:null,ready:false,want:null,total:0,track:0,video:''};
+function sceneQuery(t){return String(t||'').replace(/\([^)]*\)|\[[^\]]*\]/g,' ').replace(/[~…]/g,' ').replace(/\b(sb|sth|someone|something|one's)\b/gi,' ').replace(/\s+/g,' ').trim()}
+window.onYouglishAPIReady=function(){SC.ready=true;if(SC.want)sceneFetch()};
+function sceneLoadApi(){if(document.getElementById('ygapi'))return;var t=document.createElement('script');t.id='ygapi';t.async=true;t.src='https://youglish.com/public/emb/widget.js';t.onerror=function(){sceneMsg('영상 서비스를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.')};document.head.appendChild(t)}
+function sceneMsg(m){var b=document.getElementById('scBox');if(b)b.innerHTML='<div class="msg">'+esc(m)+'</div>'}
+function sceneCount(){var n=document.getElementById('scN');if(n)n.textContent=SC.total?((SC.track||1)+' / '+SC.total):''}
+/* ---- 재생 시계: 재생 중인 시간만 세고(속도 반영), 영상 시각 = 시계 + off ---- */
+function scClock(){return SC.clk+(SC.playing?(Date.now()-SC.clkW)/1000*SC.speed:0)}
+function scFlush(){SC.clk=scClock();SC.clkW=Date.now()}
+function scNow(){return SC.off==null?null:scClock()+SC.off}
+function scResetTrack(){SC.caps={};SC.cur=null;SC.seekTo=null;SC.clk=0;SC.clkW=Date.now();SC.off=null;SC.step=0;SC.pend=null;scSelClear(true)}
+function scSeek(t,id){var n=scNow();if(n==null||!SC.w)return false;var d=t-n;SC.seekTo={t:t,id:id,at:Date.now(),fixed:false};if(Math.abs(d)<0.05)d=d<0?-0.05:0.05;SC.w.move(d);SC.off+=d;if(!SC.playing)SC.w.play();return true}
+function scCaption(e){
+  var id=+e.id,t=+e.current_time,txt=e.caption||'';try{txt=/%u[0-9a-f]{4}/i.test(txt)?unescape(txt):decodeURIComponent(txt)}catch(x){try{txt=unescape(txt)}catch(y){}}
+  var c=SC.caps[id]||(SC.caps[id]={});c.text=txt;c.clk=scClock();
+  var sk=SC.seekTo&&Date.now()-SC.seekTo.at<5000?SC.seekTo:null;
+  if(t>=0){
+    SC.off=t-c.clk; /* 실제 위치로 다시 맞춤 */
+    if(sk){ /* 이동 직후 보고 = 도착 위치. 시작 시각은 모를 때만 채움 */
+      if(c.t==null)c.t=t;
+      if(sk.id!=null&&id!==sk.id&&!sk.fixed&&SC.w){sk.fixed=true;var d=sk.t-t;SC.w.move(d);SC.off+=d}else SC.seekTo=null;
+    }else{c.t=t;for(var k in SC.caps){var o=SC.caps[k];if(o.t==null&&o.clk!=null)o.t=o.clk+SC.off}}
+  }
+  else if(SC.off!=null&&c.t==null)c.t=c.clk+SC.off;
+  var was=SC.cur;SC.cur=id;
+  if(SC.step&&was!=null&&id>was){SC.step=0;clearTimeout(SC.stepT)}
+  if(SC.sel){SC.pend=txt;return}
+  scRenderCap(txt);
+}
+function scKnown(dir){var ids=Object.keys(SC.caps).map(Number).filter(function(i){return SC.caps[i].t!=null&&(dir<0?i<SC.cur:i>SC.cur)}).sort(function(a,b){return a-b});return ids.length?(dir<0?ids[ids.length-1]:ids[0]):null}
+function scPrevS(){scSelClear();if(SC.cur==null)return;var i=scKnown(-1);if(i!=null&&scSeek(SC.caps[i].t+0.05,i))return;SC.w&&SC.w.move(-4)}
+function scThisS(){scSelClear();var c=SC.caps[SC.cur];if(c&&c.t!=null&&scSeek(c.t+0.05,SC.cur))return;SC.w&&SC.w.move(-3)}
+function scNextS(){scSelClear();if(SC.cur==null||!SC.w)return;var c=SC.caps[SC.cur+1];if(c&&c.t!=null&&scSeek(c.t+0.05,SC.cur+1))return;
+  /* 다음 문장 시각을 아직 모르면 0.5초씩 앞으로 가다가 문장이 바뀌면 멈춤 */
+  SC.step=1;var n=0;(function go(){if(!SC.step||!SC.w)return;if(++n>24){SC.step=0;return}SC.w.move(0.5);if(SC.off!=null)SC.off+=0.5;SC.stepT=setTimeout(go,420)})()}
+function scToggle(){if(!SC.w)return;scSelClear();SC.playing?SC.w.pause():SC.w.play()}
+function scPlayIcon(){var b=document.getElementById('scPlay');if(b)b.textContent=SC.playing?'❚❚':'▶'}
+/* ---- 자막: 단어마다 칸으로 나눠 그림. 고르기는 위의 공용 '글 고르기'(자막은 바로 끌어도 됨). 고르는 동안 영상 멈추고 자막 고정 ---- */
+function scRenderCap(txt){
+  var box=document.getElementById('scCap');if(!box)return;
+  var words=[],bold=false;String(txt).split(/(\[\[\[|\]\]\])/).forEach(function(part){if(part==='[[[')bold=true;else if(part===']]]')bold=false;else part.split(/\s+/).forEach(function(w){if(w)words.push({w:w,b:bold})})});
+  box.innerHTML=words.map(function(o){return '<span class="w'+(o.b?' hit':'')+'">'+esc(o.w)+'</span>'}).join(' ');
+}
+function scSelClear(quiet){if(quiet){SC.sel='';SC.pend=null}if(window.tsClear)tsClear();SC.sel=''}
+document.addEventListener('textpick',function(e){var b=e.detail.block,inCap=!!(b&&b.closest&&b.closest('#scCap'));
+  if(e.detail.text&&inCap){SC.sel=e.detail.text;if(SC.playing&&SC.w)SC.w.pause()}
+  else if(!e.detail.text){SC.sel='';if(SC.pend!=null){var t=SC.pend;SC.pend=null;scRenderCap(t)}}});
+function openScene(text){
+  var q=sceneQuery(text);if(!q)return;closeScene();SC.raw=text;
+  var d=document.createElement('div');d.id='scene';
+  d.innerHTML='<div class="sh"><b>'+ICO_SCN.replace('width="20" height="20"','width="18" height="18" style="vertical-align:-3px;color:var(--brand)"')+' '+esc(q)+'</b>'+
+    '<span class="nav"><button class="small ghost" id="scPrev" aria-label="이전 영상">‹</button><span class="n" id="scN"></span><button class="small ghost" id="scNext" aria-label="다음 영상">›</button></span>'+
+    '<button class="small ghost" id="scYt" title="유튜브 앱에서 이 영상 보기">유튜브로</button><button class="small ghost" id="scX" aria-label="닫기">✕</button></div>'+
+    '<div id="scBox"><div class="msg">장면 찾는 중…</div></div>'+
+    '<div class="ctl"><button class="small" id="scRe" title="이 문장 처음부터" aria-label="이 문장 처음부터">⟲</button><button class="small primary" id="scPlay">❚❚</button><span class="pair"><button class="small" id="scPS">‹ 앞 문장</button><button class="small" id="scNS">뒤 문장 ›</button></span></div>';
+  document.body.appendChild(d);document.body.classList.add('scene-open');
+  $('scX').onclick=closeScene;
+  $('scPrev').onclick=function(){scSelClear();SC.w&&SC.w.previous()};
+  $('scNext').onclick=function(){scSelClear();SC.w&&SC.w.next()};
+  $('scPS').onclick=scPrevS;$('scNS').onclick=scNextS;$('scRe').onclick=scThisS;$('scPlay').onclick=scToggle;
+  $('scYt').onclick=function(){if(SC.video)location.href='https://www.youtube.com/watch?v='+encodeURIComponent(SC.video)+(scNow()!=null?'&t='+Math.max(0,Math.floor(scNow())-1)+'s':'')};
+  SC.want=q;SC.total=0;SC.track=0;SC.video='';SC.playing=false;SC.speed=1;scResetTrack();
+  if(SC.ready)sceneFetch();else sceneLoadApi();
+}
+function sceneFetch(){
+  var q=SC.want;if(!q||!document.getElementById('scBox'))return;
+  var W=Math.min(window.innerWidth-24,640);
+  document.getElementById('scBox').innerHTML='<div id="scClip" style="overflow:hidden;height:'+Math.round(W*9/16)+'px;border-radius:8px"><div id="scW"></div></div><div id="scCap" class="cap"></div><div class="by">Powered by <a href="https://youglish.com" target="_blank" rel="noopener">YouGlish.com</a></div>';
+  try{
+    SC.w=new YG.Widget('scW',{width:W,components:8,autoStart:1,
+      events:{onFetchDone:function(e){SC.total=e.totalResult||0;if(!SC.total)sceneMsg('이 표현이 나오는 장면을 못 찾았어요.');sceneCount()},
+              onVideoChange:function(e){SC.track=(e.trackNumber||0);SC.video=e.video||'';scFlush();scResetTrack();sceneCount()},
+              onCaptionChange:scCaption,
+              onPlayerStateChange:function(e){scFlush();SC.playing=(e.state===1);scPlayIcon()},
+              onError:function(){sceneMsg('영상을 재생하지 못했어요. 위의 › 를 눌러 다음 영상으로 넘겨 보세요.')}}});
+    SC.w.fetch(q,window.SC_LANG||'english');
+  }catch(e){sceneMsg('영상 창을 열지 못했어요.')}
+}
+function closeScene(){SC.step=0;clearTimeout(SC.stepT);try{SC.w&&SC.w.close()}catch(e){}SC.w=null;SC.want=null;var d=document.getElementById('scene');if(d)d.remove();document.body.classList.remove('scene-open')}
+/* 🎬 버튼 클릭 연결 / 카드가 바뀌거나 다른 화면으로 가면 닫기 */
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-scene]');if(!b)return;e.preventDefault();e.stopPropagation();openScene(decodeURIComponent(b.dataset.scene))},true);
+new MutationObserver(function(){if(!document.getElementById('scene'))return;var w=SC.raw;if(!w||![].some.call(document.querySelectorAll('[data-scene]'),function(b){return decodeURIComponent(b.dataset.scene)===w}))closeScene()}).observe($('main'),{childList:true,subtree:true});
 </script>
 <script>
 /* 새 버전 자동 적용 (12/18): 홈 화면 앱은 다시 열어도 예전 화면을 이어 보여줘서 새 배포가 안 보임.
