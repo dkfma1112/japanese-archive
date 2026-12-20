@@ -662,6 +662,40 @@
       setNote: (key, note, version) => patchExpression(key, {personal_note: String(note || '').slice(0, 4000)}, version),
       setDifficulty: (key, value, version) => patchExpression(key, {difficulty_level: Math.max(0, Math.min(3, Number(value)))}, version),
       removeExpression: key => patchExpression(key, {deleted_at: now()}),
+      // 카드 복습 중 '교체': 예전 단어는 숨기고 고친 단어를 새 단어로 등록. 출처·원본 대사는 따라감
+      async replaceExpression(key, entry = {}) {
+        let expression = text(entry.expression, 200);
+        const meaning = text(entry.meaning_ko, 200);
+        if (!expression || !meaning) return {ok: false, error: '표현과 뜻을 모두 넣어 주세요'};
+        const [old, summary, prefs, occ] = await Promise.all([
+          lookup('expressions', 'expression_id', key), items(), settings(),
+          all(() => db.from('occurrences').select('*').eq('expression_id', key), 'row_order')]);
+        if (!old) return {ok: false, error: 'not_found'};
+        const dup = summary.find(x => x.id !== key && norm(x.e.normalized_text || x.e.expression_text) === norm(expression));
+        if (dup) return {ok: false, dup: true, id: dup.id, error: '이미 있는 표현이에요: ' + dup.e.expression_text};
+        if (!/\[/.test(expression)) { // 읽기(후리가나·병음) 붙이기. 실패하면 적은 그대로 저장
+          try {
+            if (schema === 'zh') expression = (await pyFix([{text: expression, word: expression}]))[0] || expression;
+            else expression = (await furigana([{expression, example_en: ''}]))[0].expression || expression;
+          } catch (e) {}
+        }
+        const timestamp = now(), expression_id = id('exp'), changes = [];
+        changes.push(insert('expressions', {expression_id, expression_text: expression, meaning_ko: meaning,
+          normalized_text: norm(expression), lifecycle_state: 'unseen', difficulty_level: 0,
+          created_at: timestamp, updated_at: timestamp, row_version: 1}));
+        const {lifecycle_state, ...initial} = sch_initial();
+        changes.push(insert('review_state', {...initial, expression_id, updated_at: timestamp, row_version: 1,
+          algorithm_version: prefs.scheduler_algorithm || 'ladder_v1_test'}));
+        for (const o of occ) {
+          const {user_id, row_order, occurrence_id, expression_id: _old, ...rest} = o;
+          const values = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null));
+          changes.push(insert('occurrences', {...values, occurrence_id: id('occ'), expression_id}));
+        }
+        changes.push(edit('expressions', key, {deleted_at: old.deleted_at || timestamp,
+          updated_at: timestamp, row_version: Number(old.row_version) + 1}, old.row_version));
+        await write(changes);
+        return {ok: true, id: expression_id, text: expression, meaning};
+      },
       async restoreExpression(key) {
         const row = await lookup('expressions', 'expression_id', key);
         if (!row) return {ok: false, error: 'not_found'};
